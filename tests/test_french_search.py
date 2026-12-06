@@ -1,3 +1,4 @@
+import unicodedata
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -641,3 +642,223 @@ async def test_ollama_masks_french_proper_names(monkeypatch, query, masked, mode
     monkeypatch.setattr(client, "_request", request)
     assert await client.translate(query, FRENCH) == expected
     request.assert_awaited_once_with(masked, "French")
+
+
+# Clock qualifiers: "du soir", "du matin", "de l'après-midi", "de la nuit".
+@pytest.mark.parametrize(
+    ("phrase", "start", "end"),
+    [
+        ("hier entre 7 h et 9 h du soir", "12-02 19:00", "12-02 21:00"),
+        ("entre 7 et 9 du soir", "12-03 19:00", "12-03 21:00"),
+        ("à 8 h du soir", "12-03 19:55", "12-03 20:05"),
+        ("9 h du matin", "12-03 08:55", "12-03 09:05"),
+        ("3 h de l'après-midi", "12-03 14:55", "12-03 15:05"),
+        ("3 h de l'apres-midi", "12-03 14:55", "12-03 15:05"),
+        ("3 h de l’après-midi", "12-03 14:55", "12-03 15:05"),
+        ("vers 7 h du soir", "12-03 18:30", "12-03 19:30"),
+        ("à 3 h de la nuit", "12-03 02:55", "12-03 03:05"),
+        ("entre 11 h du matin et 2 h de l'après-midi", "12-03 11:00", "12-03 14:00"),
+        # One qualifier at the end covers the start only in the same half of the day.
+        ("entre 11 h et 2 h de l'après-midi", "12-03 11:00", "12-03 14:00"),
+        ("entre 9 h du soir et 2 h du matin", "12-03 21:00", "12-04 02:00"),
+        # 24-hour times, noon and midnight keep their meaning.
+        ("à 19 h", "12-03 18:55", "12-03 19:05"),
+        ("vers midi", "12-03 11:30", "12-03 12:30"),
+        ("12 h du soir", "12-03 11:55", "12-03 12:05"),
+        ("23 h du soir", "12-03 22:55", "12-03 23:05"),
+        ("avant minuit", "12-03 00:00", "12-03 23:59"),
+        ("hier jusqu'à minuit", "12-02 00:00", "12-02 23:59"),
+    ],
+)
+def test_clock_qualifiers(phrase, start, end):
+    result = parse_time_window(f"chien {phrase}", NOW, TZ.key, language=FRENCH)
+    assert result["visualQuery"] == "chien"
+    assert (result["startTime"], result["endTime"]) == (ms(f"2026-{start}"), ms(f"2026-{end}"))
+
+
+@pytest.mark.parametrize(
+    "query", ["chien midi du soir", "chien 0 h du soir", "chien minuit du matin"]
+)
+def test_odd_clock_qualifiers_do_not_fail(query):
+    assert "visualQuery" in parse_time_window(query, NOW, TZ.key, language=FRENCH)
+
+
+@pytest.mark.parametrize("language", ["fr", "auto"])
+async def test_pipeline_clock_qualifier(monkeypatch, language):
+    monkeypatch.setattr("keystone.search.time.time", lambda: NOW / 1000)
+    config = Config()
+    config.search.language = language
+    config.search.translation.enabled = True
+    svc, embed = service(config)
+
+    result = await svc._handle_nl_parse(
+        {"querySentence": "voiture rouge hier entre 7 h et 9 h du soir"}
+    )
+    assert (result["startTime"], result["endTime"]) == (
+        ms("2026-12-02 19:00"),
+        ms("2026-12-02 21:00"),
+    )
+    embed.embed_text.assert_awaited_once_with("red car")
+
+
+# English text with French homographs or name elisions stays English.
+@pytest.mark.parametrize(
+    "query",
+    [
+        "person near d'Angelo yesterday",
+        "woman wearing a jean jacket yesterday",
+        "man near L'Oreal store",
+        "a chat on the porch",
+        "woman in a robe",
+        "the court",
+        "a pull cart in the driveway",
+        "a grand piano on the porch",
+        "a quad in the yard",
+        "a petite woman at the door",
+        "the terrain behind the house",
+    ],
+)
+def test_english_homographs_are_not_french(query):
+    assert select_language(query, "auto", "en", ()) is None
+    assert select_language(query, "auto", "en", (), visual_only=True) is None
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("person near d'Angelo", "person near d'Angelo"),
+        ("woman wearing a jean jacket", "woman wearing a jean jacket"),
+        ("a chat on the porch", "a chat on the porch"),
+        ("woman in a robe", "woman in a robe"),
+        ("a pull cart", "a pull cart"),
+        ("my son at the door", "my son at the door"),
+        # French uses of the same words still translate.
+        ("chat noir", "black cat"),
+        ("femme en robe rouge", "woman wearing a red dress"),
+        ("homme qui a son chien", "man with their dog"),
+        ("personne qui court", "person running"),
+        ("un jean bleu", "a blue jeans"),
+        ("l'auto rouge", "the red car"),
+    ],
+)
+def test_english_homographs_in_configured_french(query, expected):
+    assert translate_dictionary(query, FRENCH, ()) == expected
+
+
+@pytest.mark.parametrize("language", ["fr", "auto"])
+@pytest.mark.parametrize(
+    ("query", "visual"),
+    [
+        ("person near d'Angelo yesterday", "person near d'Angelo"),
+        ("woman wearing a jean jacket yesterday", "woman wearing a jean jacket"),
+    ],
+)
+async def test_pipeline_keeps_english_homographs(monkeypatch, language, query, visual):
+    monkeypatch.setattr("keystone.search.time.time", lambda: NOW / 1000)
+    config = Config()
+    config.search.language = language
+    config.search.translation.enabled = True
+    svc, embed = service(config)
+
+    result = await svc._handle_nl_parse({"querySentence": query})
+    assert result["timeTag"] == "yesterday"
+    embed.embed_text.assert_awaited_once_with(visual)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "personne près de la Place d'Youville hier",
+        "une personne hier soir",
+        "véhicule près de l'entrée ce matin",
+        "chat noir",
+        "voiture de Jean Tremblay hier",
+        "un jean bleu",
+    ],
+)
+def test_french_queries_stay_french(query):
+    assert select_language(query, "auto", "en", ()) is FRENCH
+
+
+# "ne ... que" and "rien que" mean "only" and are not negations.
+@pytest.mark.parametrize(
+    ("query", "expected", "negation"),
+    [
+        ("il n'y a que des voitures", "only cars", False),
+        ("personne ne portant qu'un manteau rouge", "person wearing only a red coat", False),
+        ("rien que des camions", "only trucks", False),
+        ("homme portant seulement une casquette", "man wearing only a cap", False),
+        ("il n'y a pas que des voitures", None, True),
+        ("pas de voiture", "no car", True),
+        ("aucune personne", "no person", True),
+        ("sans manteau", "without coat", True),
+        ("personne ne passe", None, True),
+    ],
+)
+def test_restrictive_ne_que(query, expected, negation):
+    if expected is not None:
+        assert translate_dictionary(query, FRENCH, ()) == expected
+    assert FRENCH.has_negation(query) is negation
+
+
+async def test_ollama_accepts_restrictive_without_negation(monkeypatch):
+    client = translator()
+    request = AsyncMock(return_value="only cars")
+    monkeypatch.setattr(client, "_request", request)
+    assert await client.translate("il n'y a que des voitures", FRENCH) == "only cars"
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("camion de déneigement", "snowplow truck"),
+        ("camion de deneigement", "snowplow truck"),
+        ("camions de déneigement", "snowplow trucks"),
+        ("camion à neige", "snowplow truck"),
+        ("gratte dans la rue", "snowplow in the street"),
+        ("déneigeuse", "snowplow"),
+        ("deneigeuse", "snowplow"),
+        ("chasse-neige", "snowplow"),
+        ("chasse-neige jaune", "yellow snowplow"),
+        ("déneigement", "snow removal"),
+    ],
+)
+def test_snow_removal_vocabulary(query, expected):
+    assert translate_dictionary(query, FRENCH, ()) == expected
+
+
+# search.py normalizes to NFC, so decomposed accents behave like composed ones.
+@pytest.mark.parametrize(
+    "query",
+    [
+        "camion de déneigement hier après-midi",
+        "véhicule près de l'entrée ce matin",
+        "voiture rouge le 2 décembre",
+        "personne à 15 h 30",
+        "femme aux cheveux châtains",
+    ],
+)
+def test_decomposed_accents_after_nfc(query):
+    decomposed = unicodedata.normalize("NFD", query)
+    assert decomposed != query
+    composed = unicodedata.normalize("NFC", decomposed)
+    assert select_language(composed, "auto", "en", ()) is FRENCH
+    result = parse_time_window(composed, NOW, TZ.key, language=FRENCH)
+    assert result == parse_time_window(query, NOW, TZ.key, language=FRENCH)
+    assert translate_dictionary(result["visualQuery"], FRENCH, ()) == translate_dictionary(
+        parse_time_window(query, NOW, TZ.key, language=FRENCH)["visualQuery"], FRENCH, ()
+    )
+
+
+@pytest.mark.parametrize("language", ["fr", "auto"])
+async def test_pipeline_decomposed_accents(monkeypatch, language):
+    monkeypatch.setattr("keystone.search.time.time", lambda: NOW / 1000)
+    config = Config()
+    config.search.language = language
+    config.search.translation.enabled = True
+    svc, embed = service(config)
+
+    query = unicodedata.normalize("NFD", "camion de déneigement hier après-midi")
+    result = await svc._handle_nl_parse({"querySentence": query})
+    assert result["timeTag"] == "yesterday_afternoon"
+    embed.embed_text.assert_awaited_once_with("snowplow truck")
