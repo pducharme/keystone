@@ -81,8 +81,11 @@ _OBJECTS = {
     "tow trucks": "dépanneuses|remorqueuses",
     "ambulance": "ambulance",
     "ambulances": "ambulances",
-    "snowplow": "chasse-neige|déneigeuse|charrue|charrue à neige",
-    "snowplows": "déneigeuses|charrues",
+    "snowplow": "chasse-neige|déneigeuse|charrue|charrue à neige|gratte",
+    "snowplows": "déneigeuses|charrues|grattes",
+    "snowplow truck": "camion de déneigement|camion à neige|camion chasse-neige",
+    "snowplow trucks": "camions de déneigement|camions à neige",
+    "snow removal": "déneigement",
     "snowblower": "souffleuse|souffleuse à neige",
     "snowblowers": "souffleuses",
     "camper": "roulotte|caravane",
@@ -284,6 +287,7 @@ _GROUPS = {
     "on foot": "à pied",
     "with": "avec|qui a|qui ont",
     "without": "sans",
+    "only": "seulement|uniquement",
     "next to": "à côté de|à côté des",
     "next to the": "à côté du",
     "near": "près de|près des|proche de",
@@ -372,6 +376,9 @@ _SHARED_WORDS = frozenset(
     {
         "anorak",
         "bermuda",
+        "automobile",
+        "claire",
+        "jean",
         "masque",
         "moustache",
         "quad",
@@ -408,6 +415,7 @@ _SHARED_WORDS = frozenset(
         "ne",
         "ours",
         "pale",
+        "pales",
         "parka",
         "parking",
         "part",
@@ -491,8 +499,9 @@ _PLURAL_CLOTHING = _phrase_pattern(
     for english in ("glasses", "sunglasses", "gloves", "boots", "pants", "jeans", "shorts")
     for spelling in _spellings(_OBJECTS[english])
 )
+_ONLY_WORD = r"(?P<only>(?:seulement|uniquement)\s+)?"
 _WEARING_PLURAL = re.compile(
-    rf"(?<![\w-])(?:qui\s+porte(?:nt)?|portant|porte(?:nt)?|avec|en|aux)\s+"
+    rf"(?<![\w-])(?:qui\s+porte(?:nt)?|portant|porte(?:nt)?|avec|en|aux)\s+{_ONLY_WORD}"
     rf"(?:(?:des|les|ses|leurs|un|une|son|sa)\s+)?"
     rf"(?=(?:(?:{_SHADE})\s+)?(?:(?:{_COLOR})\s+)?{_PLURAL_CLOTHING})",
     re.IGNORECASE,
@@ -505,11 +514,19 @@ _HAIR_PHRASE = re.compile(
 )
 _WEARING = re.compile(
     rf"(?<![\w-])(?:qui\s+porte(?:nt)?|portant|porte(?:nt)?|avec|en|au|à\s+la|a\s+la)\s+"
-    rf"(?:(?:un|une|le|la|son|sa)\s+)?(?=(?:(?:{_SHADE})\s+)?(?:(?:{_COLOR})\s+)?{_CLOTHING})",
+    rf"{_ONLY_WORD}(?:(?:un|une|le|la|son|sa)\s+)?(?=(?:(?:{_SHADE})\s+)?(?:(?:{_COLOR})\s+)?{_CLOTHING})",
     re.IGNORECASE,
 )
 # "personne en rouge" -> "person in red".
 _DRESSED_IN = re.compile(rf"(?<![\w-])en(?=\s+{_COLOR})", re.IGNORECASE)
+# The restrictive "ne ... que" means "only" and is not a negation: "il n'y a que des
+# voitures" -> "seulement des voitures", "ne portant qu'un manteau" -> "portant seulement un
+# manteau", "rien que des camions" -> "seulement des camions".
+_ONLY = re.compile(
+    r"(?<![\w-])(?:(?:il\s+)?n['’]\s*y\s+(?:a|avait|aura)|(?:ne\s+|n['’]\s*)([^\W\d_][\w-]*)"
+    r"|rien)\s+qu(?:e\s+|['’]\s*)",
+    re.IGNORECASE,
+)
 # "qui ne porte pas de manteau" and "n'a pas de sac" keep their negation as "sans".
 _NEGATED_HAVE = re.compile(
     r"(?<![\w-])(?:qui\s+)?(?:ne\s+|n['’]\s*)"
@@ -539,6 +556,14 @@ def _hair(match: re.Match[str]) -> str:
     return ("with " if match["with"] else "") + " ".join(words) + " hair"
 
 
+def _only(match: re.Match[str]) -> str:
+    return (f"{match[1]} " if match[1] else "") + "seulement "
+
+
+def _wearing(match: re.Match[str], article: str) -> str:
+    return "wearing " + ("only " if match["only"] else "") + article
+
+
 def strip_command(query: str) -> str:
     return _COMMAND.sub("", query)
 
@@ -557,12 +582,14 @@ def translate_visual(query: str) -> str:
         held.append(text)
         return f"\x01{len(held) - 1}\x01"
 
-    query = _NEGATED_HAVE.sub("sans ", query.replace("\x01", ""))
+    query = _ONLY.sub(_only, query.replace("\x01", ""))
+    query = _NEGATED_HAVE.sub("sans ", query)
     query = _NE_VERB_PAS.sub(r"\2 \1", query)
     query = _HAIR_PHRASE.sub(lambda match: hold(_hair(match)), query)
     query = _ADJECTIVE_AFTER_NOUN.sub(_swap_adjective, query)
-    query = _WEARING_PLURAL.sub("wearing ", query)
-    query = _WEARING.sub("wearing a ", query)
+    # Held, so the generated "a" is not read as an English determiner by the homograph rule.
+    query = _WEARING_PLURAL.sub(lambda match: hold(_wearing(match, "")), query)
+    query = _WEARING.sub(lambda match: hold(_wearing(match, "a ")), query)
     query = _DRESSED_IN.sub("in", query)
 
     def replace(match: re.Match[str]) -> str:
@@ -721,17 +748,26 @@ _CLOCK = (
 )
 _CLOCK_PARTS = re.compile(rf"(?P<hour>{_HOUR})(?:(?::| ?h ?| heures? ?)(?P<minute>[0-5][0-9])?)?")
 _CLOCK_OR_HOUR = rf"(?:{_CLOCK}|{_HOUR})"
+# "du soir" and "de l'après-midi" move 1-11 h to the afternoon; "du matin" and
+# "de la nuit" keep them. They are part of the clock, so they never reach the visual text.
+_MERIDIEM_WORDS = r"(?:du matin|du soir|de la nuit|de l['’]apr[eè]s-midi)"
+
+
+def _meridiem(name: str) -> str:
+    return rf"(?: (?P<{name}>{_MERIDIEM_WORDS}))?"
+
+
 _CLOCK_RANGE = (
-    rf"(?:entre|de|du) (?P<start>{_CLOCK_OR_HOUR}) (?:et|à|a|au|jusqu'à|jusqu'a) "
-    rf"(?P<end>{_CLOCK_OR_HOUR})"
+    rf"(?:entre|de|du) (?P<start>{_CLOCK_OR_HOUR}){_meridiem('start_meridiem')} "
+    rf"(?:et|à|a|au|jusqu'à|jusqu'a) (?P<end>{_CLOCK_OR_HOUR}){_meridiem('end_meridiem')}"
 )
-_MERIDIEM = r"(?: (?P<meridiem>du matin|du soir|de l['’]apr[eè]s-midi))?"
-_CLOCK_BOUND = rf"(?P<bound>{_alternatives(_BOUNDS)}) (?P<clock>{_CLOCK}){_MERIDIEM}"
+_CLOCK_BOUND = rf"(?P<bound>{_alternatives(_BOUNDS)}) (?P<clock>{_CLOCK}){_meridiem('meridiem')}"
 # A compact clock is a time even without a preposition: "15h30", "15h", "15 h 30".
+# A spaced hour needs a qualifier to be a time on its own: "9 h du matin".
 _DIGIT_HOUR = r"(?:[01]?[0-9]|2[0-3])"
 _BARE_CLOCK = (
-    rf"(?P<bare>{_DIGIT_HOUR}h(?:[0-5][0-9])?|{_DIGIT_HOUR} h [0-5][0-9])"
-    r"(?: (?P<bare_meridiem>du matin|du soir|de l['’]apr[eè]s-midi))?"
+    rf"(?P<bare>{_DIGIT_HOUR}h(?:[0-5][0-9])?|{_DIGIT_HOUR} h [0-5][0-9]){_meridiem('bare_meridiem')}"
+    rf"|(?P<spaced>{_HOUR}(?: h| heures?)(?: [0-5][0-9])?) (?P<spaced_meridiem>{_MERIDIEM_WORDS})"
 )
 _LAST = r"derni(?:er|ers|ère|ères|ere|eres)"
 _DURATION = (
@@ -796,10 +832,14 @@ def _clock(value: str, meridiem: str | None = None) -> str:
     assert parts is not None
     hour = _NUMBER_KEYS.get(parts["hour"])
     hour = int(parts["hour"]) if hour is None else hour
-    # "8 h du soir" is 20:00; "8 h du matin" stays 08:00.
-    if meridiem and not meridiem.endswith("matin") and hour < 12:
+    # "8 h du soir" is 20:00; "8 h du matin" stays 08:00; "12 h du soir" stays 12:00.
+    if meridiem and ("soir" in _key(meridiem) or "apres-midi" in _key(meridiem)) and hour < 12:
         hour += 12
     return f"{hour}:{parts['minute'] or '00'}"
+
+
+def _hour(value: str) -> int:
+    return int(_clock(value).split(":")[0])
 
 
 def _has_clock_unit(value: str) -> bool:
@@ -826,9 +866,16 @@ def temporal_aliases(query: str) -> Iterator[tuple[int, int, str]]:
         fields = match.groupdict()
         if fields["start"]:
             start, end = fields["start"], fields["end"]
-            if not (_has_clock_unit(start) or _has_clock_unit(end)):
+            start_meridiem, end_meridiem = fields["start_meridiem"], fields["end_meridiem"]
+            if not (_has_clock_unit(start) or _has_clock_unit(end) or end_meridiem):
                 continue
-            alias = f"between {_clock(start)} and {_clock(end)}"
+            end_clock = _clock(end, end_meridiem)
+            # One qualifier at the end covers both bounds in the same half of the day:
+            # "entre 7 h et 9 h du soir" is 19:00-21:00, "entre 11 h et 2 h de
+            # l'après-midi" is 11:00-14:00.
+            if end_meridiem and not start_meridiem and _hour(start) <= _hour(end):
+                start_meridiem = end_meridiem
+            alias = f"between {_clock(start, start_meridiem)} and {end_clock}"
         elif fields["ago_unit"]:
             if _key(fields["ago_unit"]) == "demi-heure":
                 if _key(fields["ago"]) not in {"un", "une", "1"}:
@@ -852,7 +899,12 @@ def temporal_aliases(query: str) -> Iterator[tuple[int, int, str]]:
             # Unaccented "a" is also English; accept it only before a numeric clock.
             if fields["bound"] == "a" and not clock[0].isdigit():
                 continue
-            alias = f"{_BOUND_KEYS[_key(fields['bound'])]} {_clock(clock, fields['meridiem'])}"
+            bound = _BOUND_KEYS[_key(fields["bound"])]
+            time = _clock(clock, fields["meridiem"])
+            # "avant minuit" ends the day; 00:00 would be its start and leave no time.
+            if bound in {"before", "until"} and time == "00:00":
+                time = "23:59"
+            alias = f"{bound} {time}"
         elif fields["first"]:
             first, last = _WEEKDAY_KEYS[_key(fields["first"])], _WEEKDAY_KEYS[_key(fields["last"])]
             alias = f"from {first} to {last}"
@@ -887,8 +939,10 @@ def temporal_aliases(query: str) -> Iterator[tuple[int, int, str]]:
                 alias = f"last {weekday}"
             else:
                 alias = {None: "", "le": "on ", "ce": "this "}[fields["modifier"]] + weekday
-        else:
+        elif fields["bare"]:
             alias = f"at {_clock(fields['bare'], fields['bare_meridiem'])}"
+        else:
+            alias = f"at {_clock(fields['spaced'], fields['spaced_meridiem'])}"
         yield match.start(), match.end(), alias
 
 
@@ -898,10 +952,61 @@ def _phrase(match: re.Match[str]) -> str:
 
 _ENGLISH_CONTEXT = {
     "auto": re.compile(r"\s+(?:parts|insurance|shop|repair|body)\b", re.IGNORECASE),
+    "jean": re.compile(r"\s+(?:jackets?|shirts?|skirts?|vests?|shorts|overalls)\b", re.IGNORECASE),
 }
-# English determiners before "son" and English subjects before shared verbs keep them English.
+# French words that are also English words stay English after an English determiner
+# ("a jean jacket", "the court", "my son", "a robe"). French "il a" / "qui a" is not one.
+_ENGLISH_HOMOGRAPHS = frozenset(
+    {
+        "anorak",
+        "automobile",
+        "bermuda",
+        "bonnet",
+        "carton",
+        "char",
+        "chars",
+        "chat",
+        "chats",
+        "claire",
+        "cloture",
+        "court",
+        "dame",
+        "dames",
+        "derriere",
+        "entree",
+        "grand",
+        "grande",
+        "impermeable",
+        "jean",
+        "masque",
+        "mauve",
+        "ours",
+        "pale",
+        "pales",
+        "parka",
+        "parking",
+        "part",
+        "petite",
+        "pull",
+        "quad",
+        "robe",
+        "rose",
+        "roses",
+        "rue",
+        "short",
+        "son",
+        "sort",
+        "terrain",
+        "violet",
+    }
+)
+_AFTER_ENGLISH_DETERMINER = re.compile(
+    r"(?<!\bqui )(?<!\bil )(?<!\belle )(?<!\bon )"
+    r"\b(?:a|an|the|this|that|these|those|my|his|her|their|our|your|some)\s+$",
+    re.IGNORECASE,
+)
+# English subjects before shared verbs keep them English ("they arrive").
 _ENGLISH_BEFORE = {
-    "son": re.compile(r"\b(?:my|his|her|their|your|our|a|the)\s+$", re.IGNORECASE),
     **{
         verb: re.compile(r"\b(?:who|she|he|they|we|you|i|to|will|can)\s+$", re.IGNORECASE)
         for verb in ("arrive", "court", "part", "passe", "sort", "conduit")
@@ -932,10 +1037,15 @@ _ELISION = re.compile(r"^(?:[ldjnsc]|qu)'")
 
 def _preserve_homograph(match: re.Match[str]) -> bool:
     phrase = _phrase(match)
+    left = match.string[max(0, match.start() - 24) : match.start()]
+    # An elision before a capital belongs to a name: "d'Angelo", "L'Oréal".
+    if len(phrase) <= 3 and phrase.endswith("'"):
+        following = match.string[match.end() : match.end() + 1]
+        return following.isupper()
+    if _key(phrase) in _ENGLISH_HOMOGRAPHS and _AFTER_ENGLISH_DETERMINER.search(left):
+        return True
     before = _ENGLISH_BEFORE.get(phrase)
-    if before is not None and before.search(
-        match.string[max(0, match.start() - 24) : match.start()]
-    ):
+    if before is not None and before.search(left):
         return True
     context = _ENGLISH_CONTEXT.get(phrase)
     return context is not None and context.match(match.string, match.end()) is not None
@@ -947,7 +1057,8 @@ def is_visual_term(word: str) -> bool:
 
 
 def has_negation(query: str) -> bool:
-    return _FRENCH_NEGATION.search(query) is not None
+    # "ne ... que" and "rien que" restrict ("only") rather than negate.
+    return _FRENCH_NEGATION.search(_ONLY.sub(lambda m: f" {m[1] or ''} ", query)) is not None
 
 
 def is_proper_name(match: re.Match[str]) -> bool:
