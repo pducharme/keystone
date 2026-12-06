@@ -1,0 +1,988 @@
+"""French visual vocabulary and aliases for Keystone's temporal grammar."""
+
+from __future__ import annotations
+
+import calendar
+import re
+import unicodedata
+from collections.abc import Iterable, Iterator
+from datetime import date
+
+from ..taxonomy import OBJECT_FILTER_WORDS, VEHICLE_MAKES
+
+NAME = "French"
+
+
+def _unaccented(text: str) -> str:
+    return "".join(
+        char for char in unicodedata.normalize("NFD", text) if not unicodedata.combining(char)
+    )
+
+
+def _norm(text: str) -> str:
+    """Visual lookup key: lowercase, straight apostrophes and single spaces."""
+    return " ".join(text.lower().replace("’", "'").split())
+
+
+def _key(text: str) -> str:
+    """Temporal lookup key, which also ignores accents ("decembre", "a 15 h")."""
+    return _unaccented(_norm(text))
+
+
+# Unaccented spellings that would collide with another French or English word.
+_NO_UNACCENTED = frozenset({"à", "à moustache", "garé"})
+
+
+def _spellings(forms: str) -> Iterator[str]:
+    """Yield each '|'-separated form and the unaccented spelling people often type."""
+    for form in forms.split("|"):
+        yield form
+        if form not in _NO_UNACCENTED:
+            yield _unaccented(form)
+
+
+# Inflections are explicit so unknown words, identifiers and compounds stay intact.
+# Forms are separated by '|' because many French nouns are multiword ("sac à dos").
+# Québec usage is listed with standard French: char, tuque, coton ouaté, VUS, galerie.
+_OBJECTS = {
+    "person": "personne|individu|quelqu'un",
+    "people": "personnes|gens|individus",
+    "man": "homme|gars|monsieur",
+    "men": "hommes|messieurs",
+    "woman": "femme|dame",
+    "women": "femmes|dames",
+    "child": "enfant",
+    "children": "enfants",
+    "boy": "garçon",
+    "boys": "garçons",
+    "girl": "fille|fillette",
+    "girls": "filles|fillettes",
+    "pedestrian": "piéton|piétonne",
+    "pedestrians": "piétons|piétonnes",
+    "vehicle": "véhicule",
+    "vehicles": "véhicules",
+    "car": "voiture|auto|char|automobile|bagnole",
+    "cars": "voitures|autos|chars|automobiles|bagnoles",
+    "pickup truck": "pick-up|pickup|camionnette",
+    "pickup trucks": "pick-ups|pickups|camionnettes",
+    "truck": "camion",
+    "trucks": "camions",
+    "delivery truck": "camion de livraison",
+    "delivery trucks": "camions de livraison",
+    "garbage truck": "camion à ordures|camion de vidanges|camion de poubelles|camion-poubelle",
+    "garbage trucks": "camions à ordures|camions de vidanges|camions de poubelles",
+    "police car": "voiture de police|auto de police|char de police|auto-patrouille|autopatrouille",
+    "police cars": "voitures de police|autos de police|chars de police|autos-patrouilles",
+    "fire truck": "camion de pompier|camion de pompiers|camion d'incendie|camion-incendie",
+    "fire trucks": "camions de pompiers|camions d'incendie",
+    "school bus": "autobus scolaire|bus scolaire",
+    "school buses": "autobus scolaires|bus scolaires",
+    "tow truck": "dépanneuse|remorqueuse",
+    "tow trucks": "dépanneuses|remorqueuses",
+    "ambulance": "ambulance",
+    "ambulances": "ambulances",
+    "snowplow": "chasse-neige|déneigeuse|charrue|charrue à neige",
+    "snowplows": "déneigeuses|charrues",
+    "snowblower": "souffleuse|souffleuse à neige",
+    "snowblowers": "souffleuses",
+    "camper": "roulotte|caravane",
+    "campers": "roulottes|caravanes",
+    "ATV": "vtt|quatre-roues|quad",
+    "snowmobile": "motoneige",
+    "snowmobiles": "motoneiges",
+    "scooter": "trottinette|scooter",
+    "scooters": "trottinettes|scooters",
+    "stroller": "poussette",
+    "strollers": "poussettes",
+    "lawn mower": "tondeuse|tondeuse à gazon",
+    "van": "fourgon",
+    "vans": "fourgons",
+    "minivan": "fourgonnette|minifourgonnette",
+    "minivans": "fourgonnettes|minifourgonnettes",
+    "SUV": "vus",
+    "bus": "autobus|bus",
+    "taxi": "taxi",
+    "motorcycle": "moto|motocyclette",
+    "motorcycles": "motos|motocyclettes",
+    "bicycle": "vélo|bicyclette",
+    "bicycles": "vélos|bicyclettes",
+    "cyclist": "cycliste",
+    "cyclists": "cyclistes",
+    "trailer": "remorque",
+    "trailers": "remorques",
+    "dog": "chien|chienne|toutou",
+    "dogs": "chiens|chiennes",
+    "puppy": "chiot",
+    "cat": "chat|chatte|minou",
+    "cats": "chats|chattes|minous",
+    "bird": "oiseau",
+    "birds": "oiseaux",
+    "deer": "chevreuil|chevreuils|cerf|cerfs|biche|biches",
+    "fox": "renard",
+    "foxes": "renards",
+    "raccoon": "raton laveur|raton",
+    "raccoons": "ratons laveurs|ratons",
+    "skunk": "mouffette|moufette",
+    "skunks": "mouffettes|moufettes",
+    "squirrel": "écureuil",
+    "squirrels": "écureuils",
+    "rabbit": "lapin|lièvre",
+    "rabbits": "lapins|lièvres",
+    "bear": "ours",
+    "groundhog": "marmotte",
+    "groundhogs": "marmottes",
+    "coyote": "coyote",
+    "coyotes": "coyotes",
+    "moose": "orignal|orignaux",
+    "wild turkey": "dinde sauvage|dindon sauvage",
+    "wild turkeys": "dindes sauvages|dindons sauvages",
+    "turkey": "dinde|dindon",
+    "turkeys": "dindes|dindons",
+    "crow": "corneille",
+    "crows": "corneilles",
+    "wolf": "loup",
+    "porcupine": "porc-épic",
+    "bat": "chauve-souris",
+    "package": "colis|paquet",
+    "packages": "paquets",
+    "box": "boîte|carton",
+    "boxes": "boîtes|cartons",
+    "bag": "sac",
+    "bags": "sacs",
+    "handbag": "sac à main|sacoche",
+    "handbags": "sacs à main|sacoches",
+    "backpack": "sac à dos",
+    "backpacks": "sacs à dos",
+    "delivery person": "livreur|livreuse",
+    "delivery people": "livreurs|livreuses",
+    "postman": "facteur|factrice",
+    "postmen": "facteurs|factrices",
+    "coat": "manteau|anorak|parka",
+    "coats": "manteaux",
+    "jacket": "veste|blouson|coupe-vent",
+    "jackets": "vestes|blousons",
+    "raincoat": "imperméable|imper",
+    "hoodie": "coton ouaté|kangourou|chandail à capuchon|sweat à capuche",
+    "hood": "capuchon|capuche",
+    "helmet": "casque",
+    "bicycle helmet": "casque de vélo",
+    "motorcycle helmet": "casque de moto",
+    "mask": "masque",
+    "shorts": "short|shorts|culotte courte|bermuda",
+    "jeans": "jeans|jean",
+    "beard": "barbe",
+    "mustache": "moustache",
+    "sweater": "chandail|pull|pull-over|tricot",
+    "cap": "casquette",
+    "caps": "casquettes",
+    "beanie": "tuque|bonnet",
+    "beanies": "tuques|bonnets",
+    "hat": "chapeau",
+    "hats": "chapeaux",
+    "glasses": "lunettes",
+    "sunglasses": "lunettes de soleil",
+    "pants": "pantalon|pantalons",
+    "dress": "robe",
+    "skirt": "jupe",
+    "boots": "bottes",
+    "gloves": "gants|mitaines",
+    "uniform": "uniforme",
+    "umbrella": "parapluie",
+    "driveway": "allée|entrée",
+    "door": "porte",
+    "front door": "porte d'entrée|porte avant",
+    "garage door": "porte de garage",
+    "garage": "garage",
+    "gate": "barrière|portail",
+    "fence": "clôture",
+    "porch": "galerie|perron|porche",
+    "balcony": "balcon",
+    "yard": "cour|terrain",
+    "backyard": "cour arrière",
+    "garden": "jardin",
+    "lawn": "pelouse|gazon",
+    "street": "rue",
+    "sidewalk": "trottoir",
+    "parking lot": "stationnement|parking",
+    "house": "maison",
+    "window": "fenêtre",
+    "mailbox": "boîte aux lettres|boîte à lettres",
+    "trash can": "poubelle|bac à ordures|bac à déchets",
+    "trash cans": "poubelles",
+    "recycling bin": "bac de recyclage|bac bleu",
+}
+_COLOR_GROUPS = {
+    "navy blue": "bleu marine",
+    "red": "rouge|rouges",
+    "white": "blanc|blanche|blancs|blanches",
+    "black": "noir|noire|noirs|noires",
+    "blue": "bleu|bleue|bleus|bleues",
+    "green": "vert|verte|verts|vertes",
+    "gray": "gris|grise|grises",
+    "yellow": "jaune|jaunes",
+    "brown": "brun|brune|bruns|brunes|marron",
+    "orange": "orange|oranges",
+    "purple": "violet|violette|violets|violettes|mauve|mauves",
+    "pink": "rose|roses",
+    "beige": "beige|beiges",
+    "silver": "argenté|argentée|argentés|argentées",
+    "gold": "doré|dorée|dorés|dorées",
+}
+# Shades follow the colour in French ("bleu foncé") and precede it in English.
+_SHADE_GROUPS = {
+    "dark": "foncé|foncée|foncés|foncées",
+    "light": "clair|claire|clairs|claires|pâle|pâles",
+}
+_PARKED = "garé|garée|garés|garées|stationné|stationnée|stationnés|stationnées"
+_BALD = "chauve|chauves"
+_BEARDED = "barbu|barbus"
+# Hair descriptions: "aux cheveux longs et blonds" -> "with long blond hair".
+_HAIR_GROUPS = {
+    "long": "long|longs",
+    "short": "court|courts",
+    "curly": "frisé|frisés|bouclé|bouclés",
+    "blond": "blond|blonds|blonde|blondes",
+    "brown": "brun|bruns|châtain|châtains",
+    "black": "noir|noirs",
+    "red": "roux",
+    "gray": "gris|grisonnants",
+    "white": "blanc|blancs",
+}
+_HAIR_WORDS = {
+    _norm(spelling): english
+    for english, forms in _HAIR_GROUPS.items()
+    for spelling in _spellings(forms)
+}
+_GROUPS = {
+    **_OBJECTS,
+    **_COLOR_GROUPS,
+    **_SHADE_GROUPS,
+    "parked": _PARKED,
+    "bald": _BALD,
+    "bearded": _BEARDED,
+    "with a beard": "à barbe",
+    "with a mustache": "à moustache",
+    "small": "petit|petite|petits|petites",
+    "big": "gros|grosse|grosses|grand|grande|grands|grandes",
+    "walking": "marche|marchent|marchant|promène|promènent|se promène",
+    "running": "court|courent|en courant|jogge",
+    "driving": "roule|roulent|conduit|conduisent",
+    "parking": "stationne|stationnent|se stationne|se gare",
+    "arriving": "arrive|arrivent|arrivant",
+    "entering": "entre dans|entrent dans|entre chez|rentre|rentrent",
+    "leaving": "sort|sortent|sortant|part|partent|s'en va|quitte|quittent",
+    "approaching": "approche|approchent|s'approche|s'approchent|s'approchant"
+    "|s'approche de|s'approchent de|approche de",
+    "approaching the": "s'approche du|s'approchent du|approche du",
+    "carrying": "transporte|transportent|portant|tient|tiennent|qui porte|qui portent",
+    "dropping off": "dépose|déposent",
+    "dropping off a package": "dépose un colis|livre un colis|laisse un colis",
+    "ringing the doorbell": "sonne|sonne à la porte",
+    "knocking": "cogne|frappe",
+    "on a bicycle": "à vélo|en vélo",
+    "on a motorcycle": "à moto|en moto",
+    "on foot": "à pied",
+    "with": "avec|qui a|qui ont",
+    "without": "sans",
+    "next to": "à côté de|à côté des",
+    "next to the": "à côté du",
+    "near": "près de|près des|proche de",
+    "near the": "près du|proche du",
+    "behind": "derrière",
+    "in front of": "devant",
+    "towards": "vers",
+    "in": "dans",
+    "on": "sur",
+    "under": "sous",
+    "between": "entre",
+    "at": "à",
+    "at the": "au|aux",
+    "of": "de",
+    "of the": "du|de la",
+    "the": "le|la|les",
+    "a": "un|une",
+    "their": "son|sa|ses|leur|leurs",
+    "is": "est",
+    "are": "sont",
+    "and": "et",
+    "or": "ou",
+    "two": "deux",
+    "three": "trois",
+    "four": "quatre",
+    "five": "cinq",
+    "not": "pas|ne pas",
+    "no": "aucun|aucune|pas de",
+    "nothing": "rien",
+    "nobody": "personne ne",
+    "never": "jamais",
+    "nowhere": "nulle part",
+}
+_DROP = "\0"
+
+_VISUAL = {
+    **{
+        _norm(spelling): english
+        for english, forms in _GROUPS.items()
+        for spelling in _spellings(forms)
+    },
+    # Elided articles and pronouns end with an apostrophe and attach to the next word.
+    "l'": "the ",
+    "d'": "of ",
+    "pas d'": "no ",
+    "personne n'": "nobody ",
+    "porte un": "carrying a",
+    "porte une": "carrying a",
+    "porte des": "carrying",
+    "porte le": "carrying the",
+    "porte la": "carrying the",
+    "porte les": "carrying the",
+    "porte son": "carrying their",
+    "porte sa": "carrying their",
+    "porte ses": "carrying their",
+    "portent des": "carrying",
+    # Words with no useful English equivalent for CLIP are removed with their spacing.
+    "des": _DROP,
+    "ne": _DROP,
+    "n'": _DROP,
+    "qu'": _DROP,
+    # "homme qui marche" reads better for CLIP as "man walking" than "man who walking".
+    "qui": _DROP,
+    "s'": _DROP,
+}
+
+
+# Longest phrases win. Hyphens extend a token; apostrophes end an elision ("l'auto").
+_VISUAL_TOKEN_CHARS = r"[\w\-]"
+
+
+def _phrase_pattern(phrases: Iterable[str]) -> str:
+    """Whole-phrase alternation; apostrophes match either form and spaces any whitespace."""
+    alternatives = []
+    for phrase in sorted(set(phrases), key=len, reverse=True):
+        body = re.escape(phrase).replace("'", "['’]").replace(r"\ ", r"\s+")
+        # An elided form ("l'") is followed directly by the next word.
+        end = "" if phrase.endswith("'") else rf"(?!{_VISUAL_TOKEN_CHARS})"
+        alternatives.append(body + end)
+    return rf"(?<!{_VISUAL_TOKEN_CHARS})(?:" + "|".join(alternatives) + ")"
+
+
+_VISUAL_PATTERN = re.compile(_phrase_pattern(_VISUAL), re.IGNORECASE)
+# Words that are also common English or Dutch words are not evidence of French on their own.
+_SHARED_WORDS = frozenset(
+    {
+        "anorak",
+        "bermuda",
+        "masque",
+        "moustache",
+        "quad",
+        "short",
+        "arrive",
+        "au",
+        "auto",
+        "autos",
+        "bonnet",
+        "carton",
+        "char",
+        "chars",
+        "chat",
+        "chats",
+        "cloture",
+        "conduit",
+        "court",
+        "de",
+        "depose",
+        "derriere",
+        "entree",
+        "est",
+        "et",
+        "frappe",
+        "grand",
+        "grande",
+        "impermeable",
+        "la",
+        "mauve",
+        "mauves",
+        "moto",
+        "motos",
+        "n'",
+        "ne",
+        "ours",
+        "pale",
+        "parka",
+        "parking",
+        "part",
+        "passe",
+        "petite",
+        "pick-up",
+        "pick-ups",
+        "pickup",
+        "pickups",
+        "pull",
+        "robe",
+        "rue",
+        "sans",
+        "son",
+        "sort",
+        "sous",
+        "terrain",
+        "violet",
+        "violette",
+        "violettes",
+    }
+    # Words spelled the same in English ("taxi", "orange", "bus") are shared as well.
+    | {phrase for phrase, english in _VISUAL.items() if phrase == english.lower()}
+    | {"oranges", "rose", "roses", "beiges", "dame", "dames"}
+)
+_COMMAND = re.compile(
+    r"^(?:montre(?:-moi| moi)?|montrer|affiche(?:-moi| moi)?|afficher|trouve(?:-moi| moi)?|trouver"
+    r"|cherche|chercher|recherche|rechercher|je cherche)"
+    r"(?:\s+(?:tous les|toutes les|les|des|un|une|le|la)(?=\s)|\s+l['’](?=\w))?"
+    r"(?:\s+(?:[ée]v[ée]nements|images|vid[ée]os|clips)\s+(?:de|avec|du|des|d['’](?=\w)))?"
+    r"(?:\s+|$|(?<=['’]))",
+    re.IGNORECASE,
+)
+
+_COLOR_FORMS = [spelling for forms in _COLOR_GROUPS.values() for spelling in _spellings(forms)]
+_COLOR_WORDS = frozenset(_norm(form) for form in _COLOR_FORMS)
+_COLOR = _phrase_pattern(_COLOR_FORMS)
+_SHADE = _phrase_pattern(
+    spelling for forms in _SHADE_GROUPS.values() for spelling in _spellings(forms)
+)
+_NOUN = _phrase_pattern(
+    [
+        *(spelling for forms in _OBJECTS.values() for spelling in _spellings(forms)),
+        *VEHICLE_MAKES,
+    ]
+)
+# "camion rouge" -> "rouge camion", "voiture bleu foncé" -> "foncé bleu voiture",
+# "chat noir et blanc" -> "noir et blanc chat", "auto garée" -> "garée auto",
+# "homme chauve" -> "chauve homme".
+_ADJECTIVE_AFTER_NOUN = re.compile(
+    rf"(?P<noun>{_NOUN})\s+(?:(?P<color>{_COLOR})(?:\s+(?P<shade>{_SHADE}))?"
+    rf"(?P<second>\s+et\s+{_COLOR})?"
+    rf"|(?P<trait>{_phrase_pattern(_spellings('|'.join((_PARKED, _BALD, _BEARDED))))}))",
+    re.IGNORECASE,
+)
+_CLOTHING = _phrase_pattern(
+    spelling
+    for english in (
+        "coat",
+        "jacket",
+        "raincoat",
+        "hoodie",
+        "sweater",
+        "cap",
+        "beanie",
+        "hat",
+        "dress",
+        "skirt",
+        "uniform",
+        "helmet",
+        "bicycle helmet",
+        "motorcycle helmet",
+        "hood",
+        "mask",
+    )
+    for spelling in _spellings(_OBJECTS[english])
+)
+# Items that take no "a" in English: "avec des lunettes" -> "wearing glasses".
+_PLURAL_CLOTHING = _phrase_pattern(
+    spelling
+    for english in ("glasses", "sunglasses", "gloves", "boots", "pants", "jeans", "shorts")
+    for spelling in _spellings(_OBJECTS[english])
+)
+_WEARING_PLURAL = re.compile(
+    rf"(?<![\w-])(?:qui\s+porte(?:nt)?|portant|porte(?:nt)?|avec|en|aux)\s+"
+    rf"(?:(?:des|les|ses|leurs|un|une|son|sa)\s+)?"
+    rf"(?=(?:(?:{_SHADE})\s+)?(?:(?:{_COLOR})\s+)?{_PLURAL_CLOTHING})",
+    re.IGNORECASE,
+)
+_HAIR = _phrase_pattern(_HAIR_WORDS)
+_HAIR_PHRASE = re.compile(
+    rf"(?<![\w-])(?P<with>(?:aux|avec\s+(?:des|les|de)|à|a)\s+)?cheveux\s+"
+    rf"(?P<first>{_HAIR})(?:\s+(?:et\s+)?(?P<second>{_HAIR}))?",
+    re.IGNORECASE,
+)
+_WEARING = re.compile(
+    rf"(?<![\w-])(?:qui\s+porte(?:nt)?|portant|porte(?:nt)?|avec|en|au|à\s+la|a\s+la)\s+"
+    rf"(?:(?:un|une|le|la|son|sa)\s+)?(?=(?:(?:{_SHADE})\s+)?(?:(?:{_COLOR})\s+)?{_CLOTHING})",
+    re.IGNORECASE,
+)
+# "personne en rouge" -> "person in red".
+_DRESSED_IN = re.compile(rf"(?<![\w-])en(?=\s+{_COLOR})", re.IGNORECASE)
+# "qui ne porte pas de manteau" and "n'a pas de sac" keep their negation as "sans".
+_NEGATED_HAVE = re.compile(
+    r"(?<![\w-])(?:qui\s+)?(?:ne\s+|n['’]\s*)"
+    r"(?:porte|portent|a|ont|transporte|transportent|tient|tiennent)\s+pas"
+    r"(?:\s+(?:de|du|des|un|une|le|la|les|son|sa|ses)\s+|\s+d['’]\s*)",
+    re.IGNORECASE,
+)
+# The two-part negation "ne court pas" becomes "pas court" ("not running").
+_NE_VERB_PAS = re.compile(
+    r"(?<![\w-])(?:ne\s+|n['’]\s*)([^\W\d_][\w-]*)\s+(pas|jamais)(?![\w-])", re.IGNORECASE
+)
+
+
+def _swap_adjective(match: re.Match[str]) -> str:
+    if match["trait"]:
+        return f"{match['trait']} {match['noun']}"
+    color = match["color"] + (match["second"] or "")
+    if match["shade"]:
+        color = f"{match['shade']} {color}"
+    return f"{color} {match['noun']}"
+
+
+def _hair(match: re.Match[str]) -> str:
+    words = [_HAIR_WORDS[_norm(match[name])] for name in ("first", "second") if match[name]]
+    # English puts length before colour: "cheveux blonds et longs" -> "long blond hair".
+    words.sort(key=lambda word: word not in {"long", "short"})
+    return ("with " if match["with"] else "") + " ".join(words) + " hair"
+
+
+def strip_command(query: str) -> str:
+    return _COMMAND.sub("", query)
+
+
+# Placeholders keep English produced by a rule from being read again as French
+# ("cheveux courts" -> "short hair" must not become "shorts hair").
+_HELD = re.compile("\x01([0-9]+)\x01")
+# "a" from "un"/"une" before a vowel sound: "un parapluie" -> "an umbrella".
+_INDEFINITE = re.compile(r"(?<![\w'’-])a(?=\s+(?:[aeioAEIO]|umbrella))")
+
+
+def translate_visual(query: str) -> str:
+    held: list[str] = []
+
+    def hold(text: str) -> str:
+        held.append(text)
+        return f"\x01{len(held) - 1}\x01"
+
+    query = _NEGATED_HAVE.sub("sans ", query.replace("\x01", ""))
+    query = _NE_VERB_PAS.sub(r"\2 \1", query)
+    query = _HAIR_PHRASE.sub(lambda match: hold(_hair(match)), query)
+    query = _ADJECTIVE_AFTER_NOUN.sub(_swap_adjective, query)
+    query = _WEARING_PLURAL.sub("wearing ", query)
+    query = _WEARING.sub("wearing a ", query)
+    query = _DRESSED_IN.sub("in", query)
+
+    def replace(match: re.Match[str]) -> str:
+        phrase = _phrase(match)
+        english = _VISUAL[phrase]
+        return match[0] if english == phrase or _preserve_homograph(match) else english
+
+    query = re.sub(rf"{_DROP}[^\S\n]*", "", _VISUAL_PATTERN.sub(replace, query))
+    query = _HELD.sub(lambda match: held[int(match[1])], query)
+    return _INDEFINITE.sub("an", query)
+
+
+_NUMBERS = {
+    word: number
+    for number, word in enumerate(
+        "zéro un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze "
+        "quinze seize dix-sept dix-huit dix-neuf vingt vingt-et-un vingt-deux vingt-trois "
+        "vingt-quatre".split()
+    )
+}
+_NUMBERS.update(
+    {
+        "une": 1,
+        "vingt et un": 21,
+        "trente": 30,
+        "quarante": 40,
+        "quarante-cinq": 45,
+        "cinquante": 50,
+        "soixante": 60,
+        "soixante-douze": 72,
+    }
+)
+_WEEKDAYS = dict(
+    zip(
+        "lundi mardi mercredi jeudi vendredi samedi dimanche".split(),
+        "monday tuesday wednesday thursday friday saturday sunday".split(),
+        strict=True,
+    )
+)
+_MONTHS = dict(
+    zip(
+        "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split(),
+        "january february march april may june july august september october november december".split(),
+        strict=True,
+    )
+)
+_MONTHS.update(
+    {
+        "janv": "january",
+        "févr": "february",
+        "fév": "february",
+        "avr": "april",
+        "juil": "july",
+        "sept": "september",
+        "oct": "october",
+        "nov": "november",
+        "déc": "december",
+    }
+)
+_UNITS = {
+    "minute": "minute",
+    "minutes": "minute",
+    "heure": "hour",
+    "heures": "hour",
+    "jour": "day",
+    "jours": "day",
+    "journée": "day",
+    "journées": "day",
+    "semaine": "week",
+    "semaines": "week",
+    "mois": "month",
+}
+# Abbreviations are only units after "il y a"; elsewhere "14 h" is a clock time.
+_AGO_UNITS = {**_UNITS, "min": "minute", "h": "hour", "demi-heure": "half hour"}
+_SPANS = {
+    "aujourd'hui": "today",
+    "hier": "yesterday",
+    "avant-hier": "2 days ago",
+    "avant hier": "2 days ago",
+    "cette nuit": "recent_overnight",
+    "nuit dernière": "last night",
+    "nuit passée": "last night",
+    "dernière nuit": "last night",
+    "hier soir": "yesterday evening",
+    "hier matin": "yesterday morning",
+    "hier après-midi": "yesterday afternoon",
+    "ce matin": "this morning",
+    "cet après-midi": "this afternoon",
+    "ce soir": "this evening",
+    "cette semaine": "this week",
+    "semaine dernière": "last week",
+    "semaine passée": "last week",
+    "ce week-end": "this weekend",
+    "ce weekend": "this weekend",
+    "cette fin de semaine": "this weekend",
+    "week-end dernier": "last weekend",
+    "weekend dernier": "last weekend",
+    "week-end passé": "last weekend",
+    "weekend passé": "last weekend",
+    "fin de semaine dernière": "last weekend",
+    "fin de semaine passée": "last weekend",
+    # English parses "last month" as the previous elapsed month, not the calendar month.
+    "mois dernier": "last month",
+    "mois passé": "last month",
+    "matin": "morning",
+    "matinée": "morning",
+    "après-midi": "afternoon",
+    "soir": "evening",
+    "soirée": "evening",
+}
+_BOUNDS = {
+    "à": "at",
+    "vers": "around",
+    "autour de": "around",
+    "aux alentours de": "around",
+    "depuis": "since",
+    "dès": "since",
+    "à partir de": "since",
+    "après": "after",
+    "avant": "before",
+    "jusqu'à": "until",
+}
+
+
+def _lookup(table: dict[str, str]) -> dict[str, str]:
+    return {_key(word): value for word, value in table.items()}
+
+
+def _alternatives(terms: Iterable[str]) -> str:
+    spellings = {spelling for term in terms for spelling in (term, _unaccented(term))}
+    return (
+        "(?:"
+        + "|".join(
+            re.escape(term).replace("'", "['’]").replace(r"\ ", " ")
+            for term in sorted(spellings, key=len, reverse=True)
+        )
+        + ")"
+    )
+
+
+_NUMBER_KEYS = {_key(word): number for word, number in _NUMBERS.items()}
+_WEEKDAY_KEYS = _lookup(_WEEKDAYS)
+_MONTH_KEYS = _lookup(_MONTHS)
+_UNIT_KEYS = _lookup(_AGO_UNITS)
+_SPAN_KEYS = _lookup(_SPANS)
+_BOUND_KEYS = _lookup(_BOUNDS)
+
+_QTY = rf"(?:[0-9]{{1,6}}|quelques|{_alternatives(_NUMBERS)})"
+_UNIT = _alternatives(_UNITS)
+_AGO_UNIT = _alternatives(_AGO_UNITS)
+_HOUR = rf"(?:[01]?[0-9]|2[0-3]|{_alternatives(w for w, n in _NUMBERS.items() if n <= 23)})"
+# 15:30, 15h30, 15h, 15 h 30, 15 h, 15 heures, 15 heures 30, midi, minuit.
+_CLOCK = (
+    rf"(?:{_HOUR}(?::[0-5][0-9]| ?h(?: ?[0-5][0-9])?| heures?(?: [0-5][0-9])?)"
+    r"|midi|minuit)"
+)
+_CLOCK_PARTS = re.compile(rf"(?P<hour>{_HOUR})(?:(?::| ?h ?| heures? ?)(?P<minute>[0-5][0-9])?)?")
+_CLOCK_OR_HOUR = rf"(?:{_CLOCK}|{_HOUR})"
+_CLOCK_RANGE = (
+    rf"(?:entre|de|du) (?P<start>{_CLOCK_OR_HOUR}) (?:et|à|a|au|jusqu'à|jusqu'a) "
+    rf"(?P<end>{_CLOCK_OR_HOUR})"
+)
+_MERIDIEM = r"(?: (?P<meridiem>du matin|du soir|de l['’]apr[eè]s-midi))?"
+_CLOCK_BOUND = rf"(?P<bound>{_alternatives(_BOUNDS)}) (?P<clock>{_CLOCK}){_MERIDIEM}"
+# A compact clock is a time even without a preposition: "15h30", "15h", "15 h 30".
+_DIGIT_HOUR = r"(?:[01]?[0-9]|2[0-3])"
+_BARE_CLOCK = (
+    rf"(?P<bare>{_DIGIT_HOUR}h(?:[0-5][0-9])?|{_DIGIT_HOUR} h [0-5][0-9])"
+    r"(?: (?P<bare_meridiem>du matin|du soir|de l['’]apr[eè]s-midi))?"
+)
+_LAST = r"derni(?:er|ers|ère|ères|ere|eres)"
+_DURATION = (
+    rf"il y a (?P<ago>{_QTY}) ?(?P<ago_unit>{_AGO_UNIT})"
+    rf"|(?:(?:dans|pendant|durant|sur|depuis|au cours) )?(?:(?:les|des|ces) (?P<rolling>{_QTY})"
+    rf"|(?:de )?(?:la|le)) {_LAST} (?P<rolling_unit>{_UNIT})"
+    rf"|depuis (?P<since>{_QTY}) (?P<since_unit>{_UNIT})(?! [0-9])"
+)
+_DMY = (
+    r"(?:le )?(?P<day>[0-9]{1,2})(?P<sep>[-/])(?P<month>[0-9]{1,2})"
+    r"(?:(?P=sep)(?P<year>[0-9]{4}|[0-9]{2}))?"
+)
+_SLASH_DATE = re.compile(r"[0-9]{1,2}/[0-9]{1,2}(?:/[0-9]{2,4})?")
+_WEEKDAY = _alternatives(_WEEKDAYS)
+_MONTH = _alternatives(_MONTHS)
+_WEEKDAY_RANGE = (
+    rf"(?:(?:de|du|entre) )?(?P<first>{_WEEKDAY}) (?:au|à|a|et|jusqu'à|jusqu'a|jusqu'au) "
+    rf"(?P<last>{_WEEKDAY})"
+)
+_DAY = (
+    rf"(?:(?P<modifier>le|ce) )?(?P<weekday>{_WEEKDAY})"
+    rf"(?: (?P<post>derni(?:er|ère|ere)|pass(?:é|e|ée|ee)))?"
+)
+_MONTH_DAY = (
+    rf"(?:le )?(?:{_WEEKDAY} )?(?P<month_day>1er|premier|[0-9]{{1,2}}) (?P<month_name>{_MONTH})"
+    rf"(?P<date_year> [0-9]{{4}})?"
+)
+_MONTH_SPAN = (
+    rf"(?P<prep>(?:en|durant|pendant|au mois de) |au mois d['’])(?P<span_month>{_MONTH})"
+    rf"(?P<span_year> [0-9]{{4}})?"
+)
+_NAMED_SPAN = (
+    r"(?:(?:le|la|en|dans la|durant la|pendant la|au cours de la) |l['’])?"
+    rf"(?P<span>{_alternatives(_SPANS)})"
+)
+_TEMPORAL_PATTERN = re.compile(
+    r"(?<!\S)(?:"
+    + "|".join(
+        (
+            _CLOCK_RANGE,
+            # Before clock bounds, so "depuis 2 heures" is a duration and "depuis 14 h" a time.
+            _DURATION,
+            _CLOCK_BOUND,
+            _WEEKDAY_RANGE,
+            _MONTH_DAY,
+            _MONTH_SPAN,
+            _DMY,
+            _NAMED_SPAN,
+            _DAY,
+            _BARE_CLOCK,
+        )
+    )
+    + r")(?!\S)"
+)
+
+
+def _clock(value: str, meridiem: str | None = None) -> str:
+    value = _key(value)
+    if value in {"midi", "minuit"}:
+        return "12:00" if value == "midi" else "00:00"
+    parts = _CLOCK_PARTS.fullmatch(value)
+    assert parts is not None
+    hour = _NUMBER_KEYS.get(parts["hour"])
+    hour = int(parts["hour"]) if hour is None else hour
+    # "8 h du soir" is 20:00; "8 h du matin" stays 08:00.
+    if meridiem and not meridiem.endswith("matin") and hour < 12:
+        hour += 12
+    return f"{hour}:{parts['minute'] or '00'}"
+
+
+def _has_clock_unit(value: str) -> bool:
+    return re.search(r"[:h]|midi|minuit", value) is not None
+
+
+def _quantity(value: str) -> tuple[str, bool]:
+    """Return an English quantity and whether the unit is plural."""
+    if value == "quelques":
+        return "few ", True
+    number = _NUMBER_KEYS.get(_key(value))
+    number = int(value) if number is None else number
+    return f"{number} ", number != 1
+
+
+def _units(unit: str, plural: bool) -> str:
+    english = _UNIT_KEYS[_key(unit)]
+    return english + "s" if plural else english
+
+
+def temporal_aliases(query: str) -> Iterator[tuple[int, int, str]]:
+    """Yield source spans and canonical temporal syntax over normalized whitespace tokens."""
+    for match in _TEMPORAL_PATTERN.finditer(query):
+        fields = match.groupdict()
+        if fields["start"]:
+            start, end = fields["start"], fields["end"]
+            if not (_has_clock_unit(start) or _has_clock_unit(end)):
+                continue
+            alias = f"between {_clock(start)} and {_clock(end)}"
+        elif fields["ago_unit"]:
+            if _key(fields["ago_unit"]) == "demi-heure":
+                if _key(fields["ago"]) not in {"un", "une", "1"}:
+                    continue
+                alias = "half an hour ago"
+            else:
+                quantity, plural = _quantity(fields["ago"])
+                alias = f"{quantity}{_units(fields['ago_unit'], plural)} ago"
+        elif fields["rolling_unit"]:
+            if fields["rolling"]:
+                quantity, plural = _quantity(fields["rolling"])
+                alias = f"last {quantity}{_units(fields['rolling_unit'], plural)}"
+            else:
+                # "1" keeps "la dernière semaine" rolling instead of the calendar "last week".
+                alias = f"last 1 {_units(fields['rolling_unit'], False)}"
+        elif fields["since_unit"]:
+            quantity, plural = _quantity(fields["since"])
+            alias = f"last {quantity}{_units(fields['since_unit'], plural)}"
+        elif fields["bound"]:
+            clock = fields["clock"]
+            # Unaccented "a" is also English; accept it only before a numeric clock.
+            if fields["bound"] == "a" and not clock[0].isdigit():
+                continue
+            alias = f"{_BOUND_KEYS[_key(fields['bound'])]} {_clock(clock, fields['meridiem'])}"
+        elif fields["first"]:
+            first, last = _WEEKDAY_KEYS[_key(fields["first"])], _WEEKDAY_KEYS[_key(fields["last"])]
+            alias = f"from {first} to {last}"
+        elif fields["month_name"]:
+            year = fields["date_year"] or ""
+            day = "1" if fields["month_day"] in {"1er", "premier"} else fields["month_day"]
+            alias = f"on {int(day)} {_MONTH_KEYS[_key(fields['month_name'])]}{year}"
+        elif fields["span_month"]:
+            year = fields["span_year"] or ""
+            alias = f"in {_MONTH_KEYS[_key(fields['span_month'])]}{year}"
+        elif fields["sep"]:
+            day, month, raw_year = int(fields["day"]), int(fields["month"]), fields["year"]
+            year = int(raw_year) if raw_year else 2000
+            if raw_year and len(raw_year) == 2:
+                year += 2000 if year < 70 else 1900
+            try:
+                day_anchor = date(year, month, day)
+            except ValueError:
+                # A bad DMY token must not be reinterpreted as a US-style slash date.
+                alias = "invalid_local_date"
+            else:
+                alias = (
+                    day_anchor.isoformat()
+                    if raw_year
+                    else f"{day} {calendar.month_name[month].lower()}"
+                )
+        elif fields["span"]:
+            alias = _SPAN_KEYS[_key(fields["span"])]
+        elif fields["weekday"]:
+            weekday = _WEEKDAY_KEYS[_key(fields["weekday"])]
+            if fields["post"]:
+                alias = f"last {weekday}"
+            else:
+                alias = {None: "", "le": "on ", "ce": "this "}[fields["modifier"]] + weekday
+        else:
+            alias = f"at {_clock(fields['bare'], fields['bare_meridiem'])}"
+        yield match.start(), match.end(), alias
+
+
+def _phrase(match: re.Match[str]) -> str:
+    return _norm(match[0])
+
+
+_ENGLISH_CONTEXT = {
+    "auto": re.compile(r"\s+(?:parts|insurance|shop|repair|body)\b", re.IGNORECASE),
+}
+# English determiners before "son" and English subjects before shared verbs keep them English.
+_ENGLISH_BEFORE = {
+    "son": re.compile(r"\b(?:my|his|her|their|your|our|a|the)\s+$", re.IGNORECASE),
+    **{
+        verb: re.compile(r"\b(?:who|she|he|they|we|you|i|to|will|can)\s+$", re.IGNORECASE)
+        for verb in ("arrive", "court", "part", "passe", "sort", "conduit")
+    },
+}
+_VEHICLE_WORDS = OBJECT_FILTER_WORDS["vehicle"] | frozenset(
+    _norm(spelling)
+    for english in ("vehicle", "vehicles", "car", "cars", "truck", "trucks", "SUV")
+    for spelling in _spellings(_OBJECTS[english])
+)
+_NEGATION_WORDS = [
+    *(
+        spelling
+        for term in ("not", "no", "nothing", "never", "without", "nowhere")
+        for spelling in _spellings(_GROUPS[term])
+    ),
+    "ni",
+    "ne",
+]
+_FRENCH_NEGATION = re.compile(
+    rf"(?<![\w-])(?:{_alternatives(_NEGATION_WORDS)}(?![\w-])|n['’](?=\w))", re.IGNORECASE
+)
+_TEMPORAL_WORDS = frozenset(
+    key for table in (_SPAN_KEYS, _WEEKDAY_KEYS, _MONTH_KEYS) for key in table if " " not in key
+)
+_ELISION = re.compile(r"^(?:[ldjnsc]|qu)'")
+
+
+def _preserve_homograph(match: re.Match[str]) -> bool:
+    phrase = _phrase(match)
+    before = _ENGLISH_BEFORE.get(phrase)
+    if before is not None and before.search(
+        match.string[max(0, match.start() - 24) : match.start()]
+    ):
+        return True
+    context = _ENGLISH_CONTEXT.get(phrase)
+    return context is not None and context.match(match.string, match.end()) is not None
+
+
+def is_visual_term(word: str) -> bool:
+    word = _norm(word)
+    return _VISUAL.get(word, word) != word
+
+
+def has_negation(query: str) -> bool:
+    return _FRENCH_NEGATION.search(query) is not None
+
+
+def is_proper_name(match: re.Match[str]) -> bool:
+    words = [_ELISION.sub("", word) for word in _norm(match[0]).split()]
+    if any(_key(word) in _TEMPORAL_WORDS for word in words):
+        return False
+    if all(word in _VISUAL for word in words):
+        return False
+    # Colour descriptions of known vehicle makes remain visual phrases in either order.
+    first, second = words[0], words[1]
+    return not (
+        (first in _COLOR_WORDS and second in _VEHICLE_WORDS)
+        or (first in _VEHICLE_WORDS and second in _COLOR_WORDS)
+    )
+
+
+def detect_temporal(query: str) -> bool:
+    normalized = " ".join(token.strip(",.!?;:()[]{}").lower() for token in query.split())
+    for start, end, alias in temporal_aliases(normalized):
+        source = normalized[start:end]
+        # Slash dates and "a 15:30" also occur in English, so they only parse selected French.
+        if alias != source and not _SLASH_DATE.fullmatch(source) and not source.startswith("a "):
+            return True
+    return False
+
+
+def detect_visual(query: str, french_command: bool = False) -> bool:
+    if _COMMAND.match(query):
+        return True
+    for match in _VISUAL_PATTERN.finditer(query):
+        if _preserve_homograph(match):
+            continue
+        phrase = _phrase(match)
+        if phrase not in _SHARED_WORDS:
+            return True
+        if french_command and _VISUAL[phrase] != phrase:
+            return True
+    return False
