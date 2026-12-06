@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import cache
 
-from . import nl
+from . import fr, nl
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,8 @@ class SearchLanguage:
     temporal_aliases: Callable[[str], Iterator[tuple[int, int, str]]]
     strip_command: Callable[[str], str]
     translate_visual: Callable[[str], str]
+    # Extra lowercase words, or elisions ending in an apostrophe, that join a proper name.
+    name_joiners: tuple[str, ...] = ()
 
 
 LANGUAGES = {
@@ -34,10 +37,23 @@ LANGUAGES = {
         nl.strip_command,
         nl.translate_visual,
     ),
+    "fr": SearchLanguage(
+        fr.NAME,
+        fr.detect_visual,
+        fr.detect_temporal,
+        fr.is_visual_term,
+        fr.has_negation,
+        fr.is_proper_name,
+        fr.temporal_aliases,
+        fr.strip_command,
+        fr.translate_visual,
+        # "Place des Arts", "Rue de la Montagne", "Place d'Youville".
+        name_joiners=("de", "du", "des", "la", "le", "les", "et", "d'", "l'"),
+    ),
 }
 LANGUAGE_CODES = frozenset({"en", *LANGUAGES})
 
-# Common separated Dutch registration forms contain both letters and digits.
+# Common separated Dutch and French (SIV) registration forms contain both letters and digits.
 _PLATE = (
     r"(?<![\w-])(?=[a-z0-9-]*[a-z])(?=[a-z0-9-]*[0-9])"
     r"[a-z0-9]{1,3}-[a-z0-9]{1,3}-[a-z0-9]{1,3}(?![\w-])"
@@ -45,10 +61,18 @@ _PLATE = (
 _QUOTED = r""""[^"\n]+"|“[^”\n]+”|(?<!\w)'[^'\n]+'(?!\w)|‘[^’\n]+’"""
 
 _TITLE_WORD = r"[A-ZÀ-ÖØ-Þ][\w’'-]*"
-_NAME_JOINER = r"(?:van|de|der|den|het|ten|of|the|and)"
-_TITLE_NAME = re.compile(
-    rf"(?<![\w-]){_TITLE_WORD}(?:[^\S\n]+(?:{_NAME_JOINER}[^\S\n]+)*{_TITLE_WORD})+(?![\w-])"
-)
+_NAME_JOINERS = ("van", "de", "der", "den", "het", "ten", "of", "the", "and")
+
+
+@cache
+def _title_name(extra: tuple[str, ...]) -> re.Pattern[str]:
+    words = dict.fromkeys((*_NAME_JOINERS, *(j for j in extra if not j.endswith("'"))))
+    joiner = rf"(?:{'|'.join(words)})[^\S\n]+"
+    elisions = [re.escape(j[:-1]) + "['’]" for j in extra if j.endswith("'")]
+    if elisions:
+        # An elided joiner attaches to the next word: "Place d'Youville".
+        joiner += "|" + "|".join(elisions)
+    return re.compile(rf"(?<![\w-]){_TITLE_WORD}(?:[^\S\n]+(?:{joiner})*{_TITLE_WORD})+(?![\w-])")
 
 
 def _protected_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
@@ -69,7 +93,7 @@ def protected_spans(
     by_position = iter(literals)
     literal = next(by_position, None)
     titles = []
-    for title in _TITLE_NAME.finditer(query):
+    for title in _title_name(language.name_joiners).finditer(query):
         while literal is not None and literal.end() <= title.start():
             literal = next(by_position, None)
         if (literal is None or title.end() <= literal.start()) and language.is_proper_name(title):
@@ -88,6 +112,7 @@ def select_language(
 ) -> SearchLanguage | None:
     if configured != "auto":
         return LANGUAGES.get(configured)
+    probes = []
     for profile in LANGUAGES.values():
         parts = []
         end = 0
@@ -98,10 +123,14 @@ def select_language(
         parts.append(query[end:])
         probe = "".join(parts)
         command_hint = profile.strip_command(command_source) != command_source
-        if profile.detect_visual(probe, command_hint) or (
-            not visual_only and profile.detect_temporal(probe)
-        ):
+        if profile.detect_visual(probe, command_hint):
             return profile
+        probes.append((profile, probe))
+    # Vocabulary is stronger evidence than a date form that several languages share.
+    if not visual_only:
+        for profile, probe in probes:
+            if profile.detect_temporal(probe):
+                return profile
     return LANGUAGES.get(default)
 
 

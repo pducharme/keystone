@@ -768,7 +768,7 @@ By default Keystone starts with the caption budget. If reasoning exhausts it bef
 
 ## Under the hood (Technical details)
 
-See [Dutch Find Anything search](docs/dutch-search.md) for language setup and examples.
+See [Dutch Find Anything search](docs/dutch-search.md) and [French Find Anything search](docs/french-search.md) for language setup and examples.
 
 ### Architecture & protocol compatibility
 
