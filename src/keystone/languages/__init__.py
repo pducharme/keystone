@@ -47,8 +47,7 @@ LANGUAGES = {
         fr.temporal_aliases,
         fr.strip_command,
         fr.translate_visual,
-        # "Place des Arts", "Rue de la Montagne", "Place d'Youville".
-        name_joiners=("de", "du", "des", "la", "le", "les", "et", "d'", "l'"),
+        name_joiners=fr.NAME_JOINERS,
     ),
 }
 LANGUAGE_CODES = frozenset({"en", *LANGUAGES})
@@ -62,6 +61,8 @@ _QUOTED = r""""[^"\n]+"|“[^”\n]+”|(?<!\w)'[^'\n]+'(?!\w)|‘[^’\n]+’""
 
 _TITLE_WORD = r"[A-ZÀ-ÖØ-Þ][\w’'-]*"
 _NAME_JOINERS = ("van", "de", "der", "den", "het", "ten", "of", "the", "and")
+# Inside a title name, only a joiner starts without a capital.
+_JOINER = re.compile(r"\s(?![A-ZÀ-ÖØ-Þ])\w+?(?:\s+|['’])")
 
 
 @cache
@@ -93,11 +94,19 @@ def protected_spans(
     by_position = iter(literals)
     literal = next(by_position, None)
     titles = []
-    for title in _title_name(language.name_joiners).finditer(query):
+    pattern = _title_name(language.name_joiners)
+    title = pattern.search(query)
+    while title is not None:
+        resume = title.end()
         while literal is not None and literal.end() <= title.start():
             literal = next(by_position, None)
-        if (literal is None or title.end() <= literal.start()) and language.is_proper_name(title):
-            titles.append(title)
+        if literal is None or title.end() <= literal.start():
+            if language.is_proper_name(title):
+                titles.append(title)
+            elif language.name_joiners and (joiner := _JOINER.search(title[0])):
+                # A description can lead to a name after a joiner: "Voiture de Jean Tremblay".
+                resume = title.start() + joiner.end()
+        title = pattern.search(query, resume)
     yield from sorted([*literals, *titles], key=lambda match: match.start())
 
 
@@ -112,7 +121,7 @@ def select_language(
 ) -> SearchLanguage | None:
     if configured != "auto":
         return LANGUAGES.get(configured)
-    probes = []
+    dated = None
     for profile in LANGUAGES.values():
         parts = []
         end = 0
@@ -123,15 +132,16 @@ def select_language(
         parts.append(query[end:])
         probe = "".join(parts)
         command_hint = profile.strip_command(command_source) != command_source
-        if profile.detect_visual(probe, command_hint):
+        visual = profile.detect_visual(probe, command_hint)
+        if visual and dated is None:
             return profile
-        probes.append((profile, probe))
-    # Vocabulary is stronger evidence than a date form that several languages share.
-    if not visual_only:
-        for profile, probe in probes:
-            if profile.detect_temporal(probe):
+        if not visual_only and profile.detect_temporal(probe):
+            if visual:
+                # An earlier profile read a time form only. It keeps the query unless this
+                # profile reads a time too and also knows the words: "voiture rouge 03-12-2026".
                 return profile
-    return LANGUAGES.get(default)
+            dated = dated or profile
+    return dated or LANGUAGES.get(default)
 
 
 def translate_dictionary(query: str, language: SearchLanguage, names: tuple[str, ...]) -> str:

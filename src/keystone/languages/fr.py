@@ -8,9 +8,12 @@ import unicodedata
 from collections.abc import Iterable, Iterator
 from datetime import date
 
-from ..taxonomy import OBJECT_FILTER_WORDS, VEHICLE_MAKES
+from ..taxonomy import OBJECT_FILTER_WORDS, VEHICLE_MAKE_ALIASES, VEHICLE_MAKES
 
 NAME = "French"
+# Lowercase words, or elisions ending in an apostrophe, inside a name: "Place des Arts",
+# "Rue de la Montagne", "Place d'Youville".
+NAME_JOINERS = ("de", "du", "des", "la", "le", "les", "et", "d'", "l'")
 
 
 def _unaccented(text: str) -> str:
@@ -277,7 +280,7 @@ _GROUPS = {
     "approaching": "approche|approchent|s'approche|s'approchent|s'approchant"
     "|s'approche de|s'approchent de|approche de",
     "approaching the": "s'approche du|s'approchent du|approche du",
-    "carrying": "transporte|transportent|portant|tient|tiennent|qui porte|qui portent",
+    "carrying": "transporte|transportent|transporté|portant|tient|tiennent|qui porte|qui portent",
     "dropping off": "dépose|déposent",
     "dropping off a package": "dépose un colis|livre un colis|laisse un colis",
     "ringing the doorbell": "sonne|sonne à la porte",
@@ -314,6 +317,8 @@ _GROUPS = {
     "three": "trois",
     "four": "quatre",
     "five": "cinq",
+    "eight": "huit",
+    "ten": "dix",
     "not": "pas|ne pas",
     "no": "aucun|aucune|pas de",
     "nothing": "rien",
@@ -371,7 +376,8 @@ def _phrase_pattern(phrases: Iterable[str]) -> str:
 
 
 _VISUAL_PATTERN = re.compile(_phrase_pattern(_VISUAL), re.IGNORECASE)
-# Words that are also common English or Dutch words are not evidence of French on their own.
+# Words that are also common English, Dutch or German words are not evidence of French on
+# their own.
 _SHARED_WORDS = frozenset(
     {
         "anorak",
@@ -388,6 +394,7 @@ _SHARED_WORDS = frozenset(
         "auto",
         "autos",
         "bonnet",
+        "bonnets",
         "carton",
         "char",
         "chars",
@@ -399,12 +406,15 @@ _SHARED_WORDS = frozenset(
         "de",
         "depose",
         "derriere",
+        "des",
         "entree",
         "est",
         "et",
         "frappe",
         "grand",
         "grande",
+        "grosse",
+        "grosses",
         "impermeable",
         "la",
         "mauve",
@@ -433,6 +443,8 @@ _SHARED_WORDS = frozenset(
         "sort",
         "sous",
         "terrain",
+        "velo",
+        "velos",
         "violet",
         "violette",
         "violettes",
@@ -441,6 +453,9 @@ _SHARED_WORDS = frozenset(
     | {phrase for phrase, english in _VISUAL.items() if phrase == english.lower()}
     | {"oranges", "rose", "roses", "beiges", "dame", "dames"}
 )
+# Articles are evidence of French only before another French word: "le chat", "l'auto", but
+# not "le mans", "les paul" or "d'angelo".
+_NEEDS_FRENCH_FOLLOWER = frozenset({"le", "les", "un", "une", "du", "de la", "aux", "l'", "d'"})
 _COMMAND = re.compile(
     r"^(?:montre(?:-moi| moi)?|montrer|affiche(?:-moi| moi)?|afficher|trouve(?:-moi| moi)?|trouver"
     r"|cherche|chercher|recherche|rechercher|je cherche)"
@@ -456,12 +471,9 @@ _COLOR = _phrase_pattern(_COLOR_FORMS)
 _SHADE = _phrase_pattern(
     spelling for forms in _SHADE_GROUPS.values() for spelling in _spellings(forms)
 )
-_NOUN = _phrase_pattern(
-    [
-        *(spelling for forms in _OBJECTS.values() for spelling in _spellings(forms)),
-        *VEHICLE_MAKES,
-    ]
-)
+_OBJECT_FORMS = [spelling for forms in _OBJECTS.values() for spelling in _spellings(forms)]
+_KNOWN_MAKES = VEHICLE_MAKES | VEHICLE_MAKE_ALIASES
+_NOUN = _phrase_pattern([*_OBJECT_FORMS, *_KNOWN_MAKES])
 # "camion rouge" -> "rouge camion", "voiture bleu foncé" -> "foncé bleu voiture",
 # "chat noir et blanc" -> "noir et blanc chat", "auto garée" -> "garée auto",
 # "homme chauve" -> "chauve homme".
@@ -521,18 +533,30 @@ _WEARING = re.compile(
 _DRESSED_IN = re.compile(rf"(?<![\w-])en(?=\s+{_COLOR})", re.IGNORECASE)
 # The restrictive "ne ... que" means "only" and is not a negation: "il n'y a que des
 # voitures" -> "seulement des voitures", "ne portant qu'un manteau" -> "portant seulement un
-# manteau", "rien que des camions" -> "seulement des camions".
+# manteau", "rien que des camions" -> "seulement des camions". A compound verb keeps only its
+# participle: "n'a transporté qu'un sac" -> "transporté seulement un sac". "N'a pas qu'un sac"
+# ("not only") stays a negation.
 _ONLY = re.compile(
-    r"(?<![\w-])(?:(?:il\s+)?n['’]\s*y\s+(?:a|avait|aura)|(?:ne\s+|n['’]\s*)([^\W\d_][\w-]*)"
+    r"(?<![\w-])(?:(?:il\s+)?n['’]\s*y\s+(?:a|avait|aura)"
+    r"|(?:ne\s+|n['’]\s*)(?:(?:a|ont|avait|avaient|est|sont)\s+(?!(?:pas|plus|jamais|rien)\s))?"
+    r"([^\W\d_][\w-]*)"
     r"|rien)\s+qu(?:e\s+|['’]\s*)",
     re.IGNORECASE,
 )
-# "qui ne porte pas de manteau" and "n'a pas de sac" keep their negation as "sans".
+# "qui ne porte pas de manteau" and "n'a plus de sac" keep their negation as "sans".
 _NEGATED_HAVE = re.compile(
     r"(?<![\w-])(?:qui\s+)?(?:ne\s+|n['’]\s*)"
-    r"(?:porte|portent|a|ont|transporte|transportent|tient|tiennent)\s+pas"
+    r"(?:porte|portent|a|ont|transporte|transportent|tient|tiennent)\s+(?:pas|plus)"
     r"(?:\s+(?:de|du|des|un|une|le|la|les|son|sa|ses)\s+|\s+d['’]\s*)",
     re.IGNORECASE,
+)
+# "il n'y a plus de voiture" -> "pas de voiture".
+_NO_MORE = re.compile(
+    r"(?<![\w-])(?:il\s+)?n['’]\s*y\s+(?:a|avait)\s+plus\s+(?=de\s|d['’])", re.IGNORECASE
+)
+# "ne marche plus" is "no longer walking". On its own, "plus" would read as "more".
+_NE_VERB_PLUS = re.compile(
+    r"(?<![\w-])(?:ne\s+|n['’]\s*)([^\W\d_][\w-]*)\s+plus(?![\w-])", re.IGNORECASE
 )
 # The two-part negation "ne court pas" becomes "pas court" ("not running").
 _NE_VERB_PAS = re.compile(
@@ -583,8 +607,10 @@ def translate_visual(query: str) -> str:
         return f"\x01{len(held) - 1}\x01"
 
     query = _ONLY.sub(_only, query.replace("\x01", ""))
+    query = _NO_MORE.sub("pas ", query)
     query = _NEGATED_HAVE.sub("sans ", query)
     query = _NE_VERB_PAS.sub(r"\2 \1", query)
+    query = _NE_VERB_PLUS.sub(lambda match: f"{hold('no longer')} {match[1]}", query)
     query = _HAIR_PHRASE.sub(lambda match: hold(_hair(match)), query)
     query = _ADJECTIVE_AFTER_NOUN.sub(_swap_adjective, query)
     # Held, so the generated "a" is not read as an English determiner by the homograph rule.
@@ -757,9 +783,15 @@ def _meridiem(name: str) -> str:
     return rf"(?: (?P<{name}>{_MERIDIEM_WORDS}))?"
 
 
+_RANGE_LINK = r"(?:et|à|a|au|jusqu['’]à|jusqu['’]a)"
+# A range needs a clock marker ("h", "heures", ":", "midi", "du soir") on one side, so counts
+# and dates are never clock times: "de deux à huit personnes", "du 2 au 5 mars".
 _CLOCK_RANGE = (
-    rf"(?:entre|de|du) (?P<start>{_CLOCK_OR_HOUR}){_meridiem('start_meridiem')} "
-    rf"(?:et|à|a|au|jusqu'à|jusqu'a) (?P<end>{_CLOCK_OR_HOUR}){_meridiem('end_meridiem')}"
+    r"(?:entre|de|du) "
+    rf"(?=(?:{_CLOCK}(?: {_MERIDIEM_WORDS})?|{_HOUR} {_MERIDIEM_WORDS}) {_RANGE_LINK} "
+    rf"|{_HOUR} {_RANGE_LINK} (?:{_CLOCK}|{_HOUR} {_MERIDIEM_WORDS})(?!\S))"
+    rf"(?P<start>{_CLOCK_OR_HOUR}){_meridiem('start_meridiem')} "
+    rf"{_RANGE_LINK} (?P<end>{_CLOCK_OR_HOUR}){_meridiem('end_meridiem')}"
 )
 _CLOCK_BOUND = rf"(?P<bound>{_alternatives(_BOUNDS)}) (?P<clock>{_CLOCK}){_meridiem('meridiem')}"
 # A compact clock is a time even without a preposition: "15h30", "15h", "15 h 30".
@@ -791,13 +823,41 @@ _DAY = (
     rf"(?:(?P<modifier>le|ce) )?(?P<weekday>{_WEEKDAY})"
     rf"(?: (?P<post>derni(?:er|ère|ere)|pass(?:é|e|ée|ee)))?"
 )
-_MONTH_DAY = (
-    rf"(?:le )?(?:{_WEEKDAY} )?(?P<month_day>1er|premier|[0-9]{{1,2}}) (?P<month_name>{_MONTH})"
-    rf"(?P<date_year> [0-9]{{4}})?"
+_DAY_NUMBER = r"(?:1er|premier|[0-9]{1,2})"
+# "du 2 au 5 mars", "entre le 28 novembre et le 1er décembre 2026".
+_DATE_RANGE = (
+    rf"(?:du|de|entre(?: le)?) (?P<first_day>{_DAY_NUMBER})(?: (?P<first_month>{_MONTH}))? "
+    rf"(?:au|à|a|et(?: le)?|jusqu['’]au) (?P<last_day>{_DAY_NUMBER}) (?P<last_month>{_MONTH})"
+    rf"(?P<range_year> [0-9]{{4}})?"
 )
+# Before a date these bound it instead of naming the day: "avant le 2 décembre".
+_DATE_CUTOFFS = {
+    **{
+        term + article: _BOUNDS[term]
+        for term in ("depuis", "dès", "après", "avant")
+        for article in ("", " le")
+    },
+    "à partir du": "since",
+    "jusqu'au": "until",
+}
+_DATE_CUTOFF_KEYS = _lookup(_DATE_CUTOFFS)
+_MONTH_DAY = (
+    rf"(?:(?P<date_bound>{_alternatives(_DATE_CUTOFFS)}) |le )?(?:{_WEEKDAY} )?"
+    rf"(?P<month_day>{_DAY_NUMBER}) (?P<month_name>{_MONTH})(?P<date_year> [0-9]{{4}})?"
+)
+# French abbreviations that English shares are no evidence of French: "2 oct", "15 nov".
+_SHARED_MONTH_DAY = re.compile(r"[0-9]{1,2} (?:sept|oct|nov|dec)(?: [0-9]{4})?")
 _MONTH_SPAN = (
     rf"(?P<prep>(?:en|durant|pendant|au mois de) |au mois d['’])(?P<span_month>{_MONTH})"
     rf"(?P<span_year> [0-9]{{4}})?"
+)
+# "depuis hier" runs to now. "avant hier" stays the day before yesterday, and "depuis hier
+# soir" stays that evening.
+_DAY_CUTOFF = (
+    r"(?:(?P<day_bound>depuis|d[èe]s|apr[èe]s|avant(?! hier)|jusqu['’][àa]) "
+    r"|(?P<day_from>[àa] partir d['’]))"
+    r"(?P<bound_day>aujourd['’]hui|hier|avant-hier)"
+    r"(?! (?:matin|soir|apr[èe]s-midi)(?!\S))"
 )
 _NAMED_SPAN = (
     r"(?:(?:le|la|en|dans la|durant la|pendant la|au cours de la) |l['’])?"
@@ -807,6 +867,7 @@ _TEMPORAL_PATTERN = re.compile(
     r"(?<!\S)(?:"
     + "|".join(
         (
+            _DATE_RANGE,
             _CLOCK_RANGE,
             # Before clock bounds, so "depuis 2 heures" is a duration and "depuis 14 h" a time.
             _DURATION,
@@ -815,6 +876,7 @@ _TEMPORAL_PATTERN = re.compile(
             _MONTH_DAY,
             _MONTH_SPAN,
             _DMY,
+            _DAY_CUTOFF,
             _NAMED_SPAN,
             _DAY,
             _BARE_CLOCK,
@@ -822,28 +884,49 @@ _TEMPORAL_PATTERN = re.compile(
     )
     + r")(?!\S)"
 )
+# The hours of a named part of the day ("hier soir", "cette nuit"), as temporal.py checks them.
+_DAYPART_HOURS = {
+    "morning": range(5, 12),
+    "afternoon": range(12, 18),
+    "evening": range(18, 24),
+    "night": (*range(18, 24), *range(6)),
+}
 
 
-def _clock(value: str, meridiem: str | None = None) -> str:
+def _hour_minute(value: str) -> tuple[int, int, bool]:
+    """Hour, minute and whether the hour is fixed: named, 24-hour or with a leading zero."""
     value = _key(value)
     if value in {"midi", "minuit"}:
-        return "12:00" if value == "midi" else "00:00"
+        return (12 if value == "midi" else 0), 0, True
     parts = _CLOCK_PARTS.fullmatch(value)
     assert parts is not None
     hour = _NUMBER_KEYS.get(parts["hour"])
     hour = int(parts["hour"]) if hour is None else hour
-    # "8 h du soir" is 20:00; "8 h du matin" stays 08:00; "12 h du soir" stays 12:00.
-    if meridiem and ("soir" in _key(meridiem) or "apres-midi" in _key(meridiem)) and hour < 12:
+    return hour, int(parts["minute"] or 0), parts["hour"].startswith("0") or not 1 <= hour <= 12
+
+
+def _resolve(
+    value: str, meridiem: str | None = None, daypart: str | None = None, *, range_end: bool = False
+) -> tuple[int, int]:
+    """Read a clock in the half of the day its qualifier or the query's part of the day names."""
+    hour, minute, fixed = _hour_minute(value)
+    # "8 h du soir" is 20:00. "8 h du matin", "12 h du soir" and "0 h du soir" stay as written.
+    if meridiem and ("soir" in _key(meridiem) or "apres-midi" in _key(meridiem)) and 1 <= hour < 12:
         hour += 12
-    return f"{hour}:{parts['minute'] or '00'}"
+    if daypart is not None:
+        hours = _DAYPART_HOURS[daypart]
+        # A range may end on the hour that closes the part: "ce matin entre 10 h et midi".
+        allowed = (*hours, (hours[-1] + 1) % 24) if range_end and minute == 0 else hours
+        if not (meridiem or fixed):
+            # "hier soir à 8 h" is 20:00; "hier soir à 08 h" and "à 20 h" are explicit.
+            hour = next((h for h in allowed if h % 12 == hour % 12), hour)
+        if hour not in allowed:
+            raise ValueError(f"Explicit clock time conflicts with the {daypart} daypart")
+    return hour, minute
 
 
-def _hour(value: str) -> int:
-    return int(_clock(value).split(":")[0])
-
-
-def _has_clock_unit(value: str) -> bool:
-    return re.search(r"[:h]|midi|minuit", value) is not None
+def _time(hour: int, minute: int) -> str:
+    return f"{hour}:{minute:02d}"
 
 
 def _quantity(value: str) -> tuple[str, bool]:
@@ -860,89 +943,166 @@ def _units(unit: str, plural: bool) -> str:
     return english + "s" if plural else english
 
 
+def _day_number(value: str) -> int:
+    return 1 if value in {"1er", "premier"} else int(value)
+
+
+def _daypart(fields: dict[str, str | None]) -> str | None:
+    """The part of the day a named span gives to a clock in the same query."""
+    if not fields["span"]:
+        return None
+    alias = _SPAN_KEYS[_key(fields["span"])]
+    if alias in {"last night", "recent_overnight"}:
+        return "night"
+    part = alias.rpartition(" ")[2]
+    return part if part in _DAYPART_HOURS else None
+
+
+def _is_clock(query: str, match: re.Match[str], fields: dict[str, str | None]) -> bool:
+    if fields["bound"]:
+        # Unaccented "a" is also English; accept it only before a numeric clock.
+        return fields["bound"] != "a" or fields["clock"][0].isdigit()
+    if fields["bare"]:
+        # "2h ago" and "last 2h" are English durations, not a French time of day.
+        before, after = query[: match.start()], query[match.end() :]
+        return not (before.endswith(("last ", "past ")) or after.split(" ")[:2] == ["", "ago"])
+    return bool(fields["start"] or fields["spaced"])
+
+
+def _clock_range(fields: dict[str, str | None], daypart: str | None) -> str:
+    start_meridiem, end_meridiem = fields["start_meridiem"], fields["end_meridiem"]
+    end_hour, end_minute = _resolve(fields["end"], end_meridiem, daypart, range_end=True)
+    # One qualifier at the end covers both bounds in the same half of the day:
+    # "entre 7 h et 9 h du soir" is 19:00-21:00, "entre 11 h et 2 h de
+    # l'après-midi" is 11:00-14:00.
+    if (
+        end_meridiem
+        and not start_meridiem
+        and _hour_minute(fields["start"])[0] <= _hour_minute(fields["end"])[0]
+    ):
+        start_meridiem = end_meridiem
+    start_hour, start_minute = _resolve(fields["start"], start_meridiem, daypart)
+    if (
+        fields["start_meridiem"]
+        and not end_meridiem
+        and daypart is None
+        and not _hour_minute(fields["end"])[2]
+    ):
+        # One qualifier at the start puts the end at its next occurrence: "de 7 h du soir à
+        # 9 h" is 19:00-21:00, "de 10 h du soir à 2 h" ends at 02:00.
+        end_hour = min(
+            (end_hour % 12, end_hour % 12 + 12),
+            key=lambda hour: ((hour - start_hour) * 60 + end_minute - start_minute - 1) % 1440,
+        )
+    return f"between {_time(start_hour, start_minute)} and {_time(end_hour, end_minute)}"
+
+
+def _qualified(alias: str) -> str:
+    """Mark a part of the day so temporal.py composes it with a clock: "yesterday @evening"."""
+    prefix, space, part = alias.rpartition(" ")
+    return f"{prefix}{space}@{part}" if part in {"morning", "afternoon", "evening"} else alias
+
+
+def _alias(
+    query: str, match: re.Match[str], fields: dict[str, str | None], daypart: str | None
+) -> str:
+    """Canonical English syntax for one match."""
+    if fields["last_day"]:
+        year = fields["range_year"] or ""
+        last_month = _MONTH_KEYS[_key(fields["last_month"])]
+        first_month = _MONTH_KEYS[_key(fields["first_month"] or fields["last_month"])]
+        return (
+            f"from {_day_number(fields['first_day'])} {first_month}{year} "
+            f"to {_day_number(fields['last_day'])} {last_month}{year}"
+        )
+    if fields["start"]:
+        return _clock_range(fields, daypart)
+    if fields["ago_unit"]:
+        if _key(fields["ago_unit"]) == "demi-heure":
+            return "half an hour ago"
+        quantity, plural = _quantity(fields["ago"])
+        return f"{quantity}{_units(fields['ago_unit'], plural)} ago"
+    if fields["rolling_unit"]:
+        if fields["rolling"]:
+            quantity, plural = _quantity(fields["rolling"])
+            return f"last {quantity}{_units(fields['rolling_unit'], plural)}"
+        # "1" keeps "la dernière semaine" rolling instead of the calendar "last week".
+        return f"last 1 {_units(fields['rolling_unit'], False)}"
+    if fields["since_unit"]:
+        quantity, plural = _quantity(fields["since"])
+        return f"last {quantity}{_units(fields['since_unit'], plural)}"
+    if fields["bound"]:
+        bound = _BOUND_KEYS[_key(fields["bound"])]
+        clock, meridiem = fields["clock"], fields["meridiem"]
+        # "avant minuit" ends the day; 00:00 would be its start and leave no time.
+        if bound in {"before", "until"} and _resolve(clock, meridiem) == (0, 0):
+            clock, meridiem = "23:59", None
+        return f"{bound} {_time(*_resolve(clock, meridiem, daypart))}"
+    if fields["first"]:
+        first, last = _WEEKDAY_KEYS[_key(fields["first"])], _WEEKDAY_KEYS[_key(fields["last"])]
+        return f"from {first} to {last}"
+    if fields["month_name"]:
+        year = fields["date_year"] or ""
+        day = f"{_day_number(fields['month_day'])} {_MONTH_KEYS[_key(fields['month_name'])]}{year}"
+        cutoff = _DATE_CUTOFF_KEYS.get(_key(fields["date_bound"] or ""))
+        return f"@{cutoff} {day}" if cutoff else f"on {day}"
+    if fields["span_month"]:
+        year = fields["span_year"] or ""
+        return f"in {_MONTH_KEYS[_key(fields['span_month'])]}{year}"
+    if fields["sep"]:
+        day, month, raw_year = int(fields["day"]), int(fields["month"]), fields["year"]
+        year = int(raw_year) if raw_year else 2000
+        if raw_year and len(raw_year) == 2:
+            year += 2000 if year < 70 else 1900
+        try:
+            day_anchor = date(year, month, day)
+        except ValueError:
+            # A bad DMY token must not be reinterpreted as a US-style slash date.
+            return "invalid_local_date"
+        return day_anchor.isoformat() if raw_year else f"{day} {calendar.month_name[month].lower()}"
+    if fields["bound_day"]:
+        bound = "since" if fields["day_from"] else _BOUND_KEYS[_key(fields["day_bound"])]
+        return f"@{bound} {_SPAN_KEYS[_key(fields['bound_day'])]}"
+    if fields["span"]:
+        return _qualified(_SPAN_KEYS[_key(fields["span"])])
+    if fields["weekday"]:
+        weekday = _WEEKDAY_KEYS[_key(fields["weekday"])]
+        if fields["post"]:
+            return f"last {weekday}"
+        return {None: "", "le": "on ", "ce": "this "}[fields["modifier"]] + weekday
+    if fields["bare"]:
+        return f"at {_time(*_resolve(fields['bare'], fields['bare_meridiem'], daypart))}"
+    return f"at {_time(*_resolve(fields['spaced'], fields['spaced_meridiem'], daypart))}"
+
+
+def _skipped(query: str, match: re.Match[str], fields: dict[str, str | None]) -> bool:
+    """Whether a match is left to the native parser or to the visual text."""
+    if fields["bound"] or fields["bare"]:
+        return not _is_clock(query, match, fields)
+    if fields["ago_unit"] and _key(fields["ago_unit"]) == "demi-heure":
+        return _key(fields["ago"]) not in {"un", "une", "1"}
+    # An English "on" marks a slash date for the native parser, even with French visual terms.
+    before = query[max(0, match.start() - 4) : match.start()]
+    return fields["sep"] == "/" and before in {"on ", " on "}
+
+
+def _aliases(query: str) -> Iterator[tuple[re.Match[str], str]]:
+    found = [(match, match.groupdict()) for match in _TEMPORAL_PATTERN.finditer(query)]
+    found = [(match, fields) for match, fields in found if not _skipped(query, match, fields)]
+    daypart = None
+    if any(_is_clock(query, match, fields) for match, fields in found):
+        # A named part of the day sets the half of the day of a clock: "hier soir à 8 h".
+        parts = {part for _, fields in found if (part := _daypart(fields))}
+        if len(parts) > 1:
+            raise ValueError("The search contains conflicting daypart qualifiers")
+        daypart = next(iter(parts), None)
+    for match, fields in found:
+        yield match, _alias(query, match, fields, daypart)
+
+
 def temporal_aliases(query: str) -> Iterator[tuple[int, int, str]]:
     """Yield source spans and canonical temporal syntax over normalized whitespace tokens."""
-    for match in _TEMPORAL_PATTERN.finditer(query):
-        fields = match.groupdict()
-        if fields["start"]:
-            start, end = fields["start"], fields["end"]
-            start_meridiem, end_meridiem = fields["start_meridiem"], fields["end_meridiem"]
-            if not (_has_clock_unit(start) or _has_clock_unit(end) or end_meridiem):
-                continue
-            end_clock = _clock(end, end_meridiem)
-            # One qualifier at the end covers both bounds in the same half of the day:
-            # "entre 7 h et 9 h du soir" is 19:00-21:00, "entre 11 h et 2 h de
-            # l'après-midi" is 11:00-14:00.
-            if end_meridiem and not start_meridiem and _hour(start) <= _hour(end):
-                start_meridiem = end_meridiem
-            alias = f"between {_clock(start, start_meridiem)} and {end_clock}"
-        elif fields["ago_unit"]:
-            if _key(fields["ago_unit"]) == "demi-heure":
-                if _key(fields["ago"]) not in {"un", "une", "1"}:
-                    continue
-                alias = "half an hour ago"
-            else:
-                quantity, plural = _quantity(fields["ago"])
-                alias = f"{quantity}{_units(fields['ago_unit'], plural)} ago"
-        elif fields["rolling_unit"]:
-            if fields["rolling"]:
-                quantity, plural = _quantity(fields["rolling"])
-                alias = f"last {quantity}{_units(fields['rolling_unit'], plural)}"
-            else:
-                # "1" keeps "la dernière semaine" rolling instead of the calendar "last week".
-                alias = f"last 1 {_units(fields['rolling_unit'], False)}"
-        elif fields["since_unit"]:
-            quantity, plural = _quantity(fields["since"])
-            alias = f"last {quantity}{_units(fields['since_unit'], plural)}"
-        elif fields["bound"]:
-            clock = fields["clock"]
-            # Unaccented "a" is also English; accept it only before a numeric clock.
-            if fields["bound"] == "a" and not clock[0].isdigit():
-                continue
-            bound = _BOUND_KEYS[_key(fields["bound"])]
-            time = _clock(clock, fields["meridiem"])
-            # "avant minuit" ends the day; 00:00 would be its start and leave no time.
-            if bound in {"before", "until"} and time == "00:00":
-                time = "23:59"
-            alias = f"{bound} {time}"
-        elif fields["first"]:
-            first, last = _WEEKDAY_KEYS[_key(fields["first"])], _WEEKDAY_KEYS[_key(fields["last"])]
-            alias = f"from {first} to {last}"
-        elif fields["month_name"]:
-            year = fields["date_year"] or ""
-            day = "1" if fields["month_day"] in {"1er", "premier"} else fields["month_day"]
-            alias = f"on {int(day)} {_MONTH_KEYS[_key(fields['month_name'])]}{year}"
-        elif fields["span_month"]:
-            year = fields["span_year"] or ""
-            alias = f"in {_MONTH_KEYS[_key(fields['span_month'])]}{year}"
-        elif fields["sep"]:
-            day, month, raw_year = int(fields["day"]), int(fields["month"]), fields["year"]
-            year = int(raw_year) if raw_year else 2000
-            if raw_year and len(raw_year) == 2:
-                year += 2000 if year < 70 else 1900
-            try:
-                day_anchor = date(year, month, day)
-            except ValueError:
-                # A bad DMY token must not be reinterpreted as a US-style slash date.
-                alias = "invalid_local_date"
-            else:
-                alias = (
-                    day_anchor.isoformat()
-                    if raw_year
-                    else f"{day} {calendar.month_name[month].lower()}"
-                )
-        elif fields["span"]:
-            alias = _SPAN_KEYS[_key(fields["span"])]
-        elif fields["weekday"]:
-            weekday = _WEEKDAY_KEYS[_key(fields["weekday"])]
-            if fields["post"]:
-                alias = f"last {weekday}"
-            else:
-                alias = {None: "", "le": "on ", "ce": "this "}[fields["modifier"]] + weekday
-        elif fields["bare"]:
-            alias = f"at {_clock(fields['bare'], fields['bare_meridiem'])}"
-        else:
-            alias = f"at {_clock(fields['spaced'], fields['spaced_meridiem'])}"
+    for match, alias in _aliases(query):
         yield match.start(), match.end(), alias
 
 
@@ -953,6 +1113,8 @@ def _phrase(match: re.Match[str]) -> str:
 _ENGLISH_CONTEXT = {
     "auto": re.compile(r"\s+(?:parts|insurance|shop|repair|body)\b", re.IGNORECASE),
     "jean": re.compile(r"\s+(?:jackets?|shirts?|skirts?|vests?|shorts|overalls)\b", re.IGNORECASE),
+    # "pickup truck" is already English and must not become "pickup truck truck".
+    **dict.fromkeys(("pickup", "pick-up"), re.compile(r"\s+trucks?\b", re.IGNORECASE)),
 }
 # French words that are also English words stay English after an English determiner
 # ("a jean jacket", "the court", "my son", "a robe"). French "il a" / "qui a" is not one.
@@ -962,6 +1124,7 @@ _ENGLISH_HOMOGRAPHS = frozenset(
         "automobile",
         "bermuda",
         "bonnet",
+        "bonnets",
         "carton",
         "char",
         "chars",
@@ -1012,11 +1175,39 @@ _ENGLISH_BEFORE = {
         for verb in ("arrive", "court", "part", "passe", "sort", "conduit")
     },
 }
-_VEHICLE_WORDS = OBJECT_FILTER_WORDS["vehicle"] | frozenset(
+_VEHICLE_WORDS = (
+    OBJECT_FILTER_WORDS["vehicle"]
+    | _KNOWN_MAKES
+    | frozenset(
+        _norm(spelling)
+        for english in ("vehicle", "vehicles", "car", "cars", "truck", "trucks", "SUV")
+        for spelling in _spellings(_OBJECTS[english])
+    )
+)
+# A place word can start a real name ("Rue de la Montagne"); any other object before a joiner
+# starts a description ("Camion de FedEx", "Livreur d'Amazon").
+_PLACE_WORDS = frozenset(
     _norm(spelling)
-    for english in ("vehicle", "vehicles", "car", "cars", "truck", "trucks", "SUV")
+    for english in (
+        "driveway",
+        "door",
+        "garage",
+        "gate",
+        "fence",
+        "porch",
+        "balcony",
+        "yard",
+        "garden",
+        "lawn",
+        "street",
+        "sidewalk",
+        "parking lot",
+        "house",
+        "window",
+    )
     for spelling in _spellings(_OBJECTS[english])
 )
+_DESCRIBED_WORDS = frozenset(_norm(form) for form in _OBJECT_FORMS) - _PLACE_WORDS
 _NEGATION_WORDS = [
     *(
         spelling
@@ -1033,15 +1224,18 @@ _TEMPORAL_WORDS = frozenset(
     key for table in (_SPAN_KEYS, _WEEKDAY_KEYS, _MONTH_KEYS) for key in table if " " not in key
 )
 _ELISION = re.compile(r"^(?:[ldjnsc]|qu)'")
+_LAST_WORD = re.compile(r"([\w'’-]+)\s+$")
 
 
 def _preserve_homograph(match: re.Match[str]) -> bool:
     phrase = _phrase(match)
     left = match.string[max(0, match.start() - 24) : match.start()]
-    # An elision before a capital belongs to a name: "d'Angelo", "L'Oréal".
+    # An elision before a capital belongs to a name ("d'Angelo", "L'Oréal"), unless it follows
+    # a French word: "livreur d'Amazon".
     if len(phrase) <= 3 and phrase.endswith("'"):
         following = match.string[match.end() : match.end() + 1]
-        return following.isupper()
+        previous = _LAST_WORD.search(left)
+        return following.isupper() and not (previous and is_visual_term(previous[1]))
     if _key(phrase) in _ENGLISH_HOMOGRAPHS and _AFTER_ENGLISH_DETERMINER.search(left):
         return True
     before = _ENGLISH_BEFORE.get(phrase)
@@ -1062,11 +1256,25 @@ def has_negation(query: str) -> bool:
 
 
 def is_proper_name(match: re.Match[str]) -> bool:
-    words = [_ELISION.sub("", word) for word in _norm(match[0]).split()]
+    phrase = _norm(match[0])
+    words = [_ELISION.sub("", word) for word in phrase.split()]
     if any(_key(word) in _TEMPORAL_WORDS for word in words):
         return False
-    if all(word in _VISUAL for word in words):
+    # Title Case descriptions are phrases, not names: "Voiture de Police", "Raton Laveur".
+    if all(word in _VISUAL for word in words) or not _VISUAL_PATTERN.sub("", phrase).strip():
         return False
+    # A name does not begin inside a phrase: "Livraison de FedEx" in "Camion de Livraison de
+    # FedEx".
+    start = match.start()
+    for known in _VISUAL_PATTERN.finditer(match.string, max(0, start - 40), match.end()):
+        if known.start() < start < known.end():
+            return False
+    # A capitalised query often starts with its object: "Camion de FedEx", "Livreur d'Amazon".
+    head = _VISUAL_PATTERN.match(phrase)
+    if head and head[0] in _DESCRIBED_WORDS:
+        following = match[0].split()[len(head[0].split()) :]
+        if following and following[0][0].islower():
+            return False
     # Colour descriptions of known vehicle makes remain visual phrases in either order.
     first, second = words[0], words[1]
     return not (
@@ -1077,11 +1285,20 @@ def is_proper_name(match: re.Match[str]) -> bool:
 
 def detect_temporal(query: str) -> bool:
     normalized = " ".join(token.strip(",.!?;:()[]{}").lower() for token in query.split())
-    for start, end, alias in temporal_aliases(normalized):
-        source = normalized[start:end]
+    try:
+        found = list(_aliases(normalized))
+    except ValueError:
+        # A contradictory French time is still French; parsing reports the conflict.
+        return True
+    for match, alias in found:
+        source = match[0]
         # Slash dates and "a 15:30" also occur in English, so they only parse selected French.
-        if alias != source and not _SLASH_DATE.fullmatch(source) and not source.startswith("a "):
-            return True
+        if alias == source or _SLASH_DATE.fullmatch(source) or source.startswith("a "):
+            continue
+        # So do a compact "2h" ("2h ago") and a month abbreviation English shares ("2 oct").
+        if (match["bare"] and not match["bare_meridiem"]) or _SHARED_MONTH_DAY.fullmatch(source):
+            continue
+        return True
     return False
 
 
@@ -1092,6 +1309,11 @@ def detect_visual(query: str, french_command: bool = False) -> bool:
         if _preserve_homograph(match):
             continue
         phrase = _phrase(match)
+        if phrase in _NEEDS_FRENCH_FOLLOWER:
+            following = len(query) - len(query[match.end() :].lstrip())
+            if _VISUAL_PATTERN.match(query, following) is None:
+                continue
+            return True
         if phrase not in _SHARED_WORDS:
             return True
         if french_command and _VISUAL[phrase] != phrase:
