@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
 
-from . import fr, nl
+from . import de, fr, nl
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,17 @@ LANGUAGES = {
         nl.temporal_aliases,
         nl.strip_command,
         nl.translate_visual,
+    ),
+    "de": SearchLanguage(
+        de.NAME,
+        de.detect_visual,
+        de.detect_temporal,
+        de.is_visual_term,
+        de.has_negation,
+        de.is_proper_name,
+        de.temporal_aliases,
+        de.strip_command,
+        de.translate_visual,
     ),
     "fr": SearchLanguage(
         fr.NAME,
@@ -110,6 +121,23 @@ def protected_spans(
     yield from sorted([*literals, *titles], key=lambda match: match.start())
 
 
+def _evidence(profile: SearchLanguage, probe: str, *, visual_only: bool = False) -> int:
+    """Characters of the query a profile reads as its own words or time phrases."""
+    normalized = " ".join(token.strip(",.!?;:()[]{}").lower() for token in probe.split())
+    score = sum(len(word) for word in normalized.split() if profile.is_visual_term(word))
+    if visual_only:
+        return score
+    try:
+        aliases = list(profile.temporal_aliases(normalized))
+    except ValueError:
+        return score
+    return score + sum(
+        end - start
+        for start, end, alias in aliases
+        if alias not in {normalized[start:end], "invalid_local_date"}
+    )
+
+
 def select_language(
     query: str,
     configured: str,
@@ -121,7 +149,9 @@ def select_language(
 ) -> SearchLanguage | None:
     if configured != "auto":
         return LANGUAGES.get(configured)
-    dated = None
+    # Several profiles can claim shared words or dates ("5 oktober", "2-3-2026"); the one that
+    # reads more of the query wins, and the first registered one wins a tie.
+    best, best_score = None, -1
     for profile in LANGUAGES.values():
         parts = []
         end = 0
@@ -132,16 +162,13 @@ def select_language(
         parts.append(query[end:])
         probe = "".join(parts)
         command_hint = profile.strip_command(command_source) != command_source
-        visual = profile.detect_visual(probe, command_hint)
-        if visual and dated is None:
-            return profile
-        if not visual_only and profile.detect_temporal(probe):
-            if visual:
-                # An earlier profile read a time form only. It keeps the query unless this
-                # profile reads a time too and also knows the words: "voiture rouge 03-12-2026".
-                return profile
-            dated = dated or profile
-    return dated or LANGUAGES.get(default)
+        if profile.detect_visual(probe, command_hint) or (
+            not visual_only and profile.detect_temporal(probe)
+        ):
+            score = _evidence(profile, probe, visual_only=visual_only)
+            if score > best_score:
+                best, best_score = profile, score
+    return best or LANGUAGES.get(default)
 
 
 def translate_dictionary(query: str, language: SearchLanguage, names: tuple[str, ...]) -> str:

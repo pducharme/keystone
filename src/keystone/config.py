@@ -9,7 +9,7 @@ import os
 import re
 import secrets
 import socket
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -433,8 +433,10 @@ class AiPortConfig:
     audio_alarms_cooldown_ms: int = 5000
     audio_alarms_max_event_seconds: float = 90.0
     audio_alarms_min_dbfs: float = DEFAULT_AUDIO_ALARMS_MIN_DBFS
-    # Initial FLV audio header wait before falling back to video-only (retried on later reconnects).
+    # Initial FLV audio header wait before falling back to video-only (retried on reconnect).
     flv_audio_header_timeout: float = 15.0
+    # Query ONVIF Media GetProfiles/GetStreamUri so Protect video2/video3 use a native H.264 substream.
+    substream_discovery: bool = True
     # Optional CLIP check before a YOLOX animal candidate reaches the smart-event tracker.
     animal_clip_verify: bool = False
     animal_clip_min_margin: float = -0.02
@@ -696,6 +698,10 @@ class Config:
         if not 0 <= reentry <= 60:
             raise ValueError("aiport.reentry_seconds must be between 0 and 60")
         self.aiport.reentry_seconds = reentry
+        if isinstance(self.aiport.substream_discovery, str):
+            self.aiport.substream_discovery = _as_bool(self.aiport.substream_discovery)
+        if not isinstance(self.aiport.substream_discovery, bool):
+            raise ValueError("aiport.substream_discovery must be a boolean")
         self.validate_aiport_audio()
         self.validate_aiport_animals()
         self.validate_aiport_package()
@@ -1226,6 +1232,7 @@ def load_config(
         ),
         ("AIPORT_AUDIO_ALARMS_MIN_DBFS", cfg.aiport, "audio_alarms_min_dbfs", float),
         ("AIPORT_FLV_AUDIO_HEADER_TIMEOUT", cfg.aiport, "flv_audio_header_timeout", float),
+        ("AIPORT_SUBSTREAM_DISCOVERY", cfg.aiport, "substream_discovery", _as_bool),
         ("AIPORT_ANIMAL_CLIP_VERIFY", cfg.aiport, "animal_clip_verify", _as_bool),
         ("AIPORT_ANIMAL_CLIP_MIN_MARGIN", cfg.aiport, "animal_clip_min_margin", float),
         ("AIPORT_ANIMAL_CLIP_TIMEOUT_SECONDS", cfg.aiport, "animal_clip_timeout_seconds", float),
@@ -1395,7 +1402,16 @@ def load_config(
         ("WEB_PORT", cfg.web, "port", int),
         ("WEB_ALLOWED_CLIENTS", cfg.web, "allowed_clients", str),
     ]
-    sections = {id(value): key for key, value in vars(cfg).items()}
+    # Dotted paths of every nested section, so an option such as search.translation.enabled
+    # can be reported; a top-level-only map raised KeyError for those at startup.
+    sections: dict[int, str] = {}
+    pending: list[tuple[str, Any]] = [("", cfg)]
+    while pending:
+        prefix, node = pending.pop()
+        for key, value in vars(node).items():
+            if is_dataclass(value):
+                sections[id(value)] = f"{prefix}{key}"
+                pending.append((f"{prefix}{key}.", value))
     for suffix, target, attr, cast in env_map:
         name = env_var(suffix)
         raw_val = os.environ.get(name)
@@ -1407,7 +1423,9 @@ def load_config(
         if env_messages is not None and (ignored or value != old):
             section = "" if target is cfg else sections[id(target)]
             key = f"{section}.{attr}" if section else attr
-            yaml_section = raw.get(section) if section else raw
+            yaml_section: Any = raw
+            for part in section.split(".") if section else ():
+                yaml_section = yaml_section.get(part) if isinstance(yaml_section, dict) else None
             in_yaml = isinstance(yaml_section, dict) and yaml_section.get(attr) is not None
             if ignored:
                 source = "config.yaml" if in_yaml else "its default"
