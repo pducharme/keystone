@@ -18,6 +18,7 @@ from keystone.ucp4 import decode_message, make_request
 TZ = ZoneInfo("America/Montreal")
 FRENCH = LANGUAGES["fr"]
 DUTCH = LANGUAGES["nl"]
+GERMAN = LANGUAGES["de"]
 
 
 def ms(value: str) -> int:
@@ -359,7 +360,7 @@ def test_unconsumed_and_named_temporal_text():
         ("camion rouge", "en", FRENCH),
         ("voiture blanche hier", "en", FRENCH),
         ("vehicule blanc", "en", FRENCH),
-        ("red car hier", "en", FRENCH),
+        ("red car hier soir", "en", FRENCH),
         ("red car il y a 3 jours", "en", FRENCH),
         ("dog à 15 h 30", "en", FRENCH),
         ("trouve un chat", "en", FRENCH),
@@ -392,9 +393,9 @@ def test_auto_selection(query, default, expected):
     assert select_language(query, "auto", default, ()) is expected
 
 
-# English and Dutch queries with language "auto" on unmodified upstream d1da1d9, which has no
-# French profile: the language selected for the time and for the visual text, the text sent to
-# CLIP and the local time window at NOW. Registering French must not change any of them.
+# English, Dutch and German queries with language "auto" on unmodified upstream 07cb468, which
+# has no French profile: the language selected for the time and for the visual text, the text
+# sent to CLIP and the local time window at NOW. Registering French must not change any of them.
 UPSTREAM_AUTO = [
     ('blue car yesterday', None, None, 'blue car', ('2026-12-02 00:00', '2026-12-03 00:00')),
     ('blue car 12/3', None, None, 'blue car', ('2026-12-03 00:00', '2026-12-04 00:00')),
@@ -453,10 +454,10 @@ UPSTREAM_AUTO = [
     ('person at le mans yesterday', None, None, 'person at le mans', ('2026-12-02 00:00', '2026-12-03 00:00')),
     ('les paul guitar on the porch', None, None, 'les paul guitar on the porch', None),
     ('de la soul poster', None, None, 'de la soul poster', None),
-    ('grosse auto', None, None, 'grosse auto', None),
-    ('grosses autos', None, None, 'grosses autos', None),
-    ('des autos', None, None, 'des autos', None),
-    ('velo', None, None, 'velo', None),
+    ('grosse auto', 'de', 'de', 'big car', None),
+    ('grosses autos', 'de', 'de', 'big cars', None),
+    ('des autos', 'de', 'de', 'of the cars', None),
+    ('velo', 'de', 'de', 'bicycle', None),
     ('person between two and eight', None, None, 'person between two and eight', None),
     ('kat hier', 'nl', 'nl', 'cat hier', None),
     ('hond 03-12-2026', 'nl', 'nl', 'dog', ('2026-12-03 00:00', '2026-12-04 00:00')),
@@ -466,11 +467,19 @@ UPSTREAM_AUTO = [
     ('person op 2 december', 'nl', None, 'person', ('2026-12-02 00:00', '2026-12-03 00:00')),
     ('delivery 15 mei', 'nl', None, 'delivery', ('2026-05-15 00:00', '2026-05-16 00:00')),
     ('person gisteren', 'nl', None, 'person', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('Auto hier', None, None, 'Auto hier', None),
+    ('Hund hier', 'de', 'de', 'dog hier', None),
+    ('rotes Auto gestern', 'de', 'de', 'red car', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('Paketbote gestern Abend', 'de', 'de', 'delivery person', ('2026-12-02 18:00', '2026-12-03 00:00')),
+    ('Katze vor 3 Tagen', 'de', 'de', 'cat', ('2026-11-30 00:00', '2026-12-01 00:00')),
+    ('Person am 2. Dezember', 'de', None, 'Person', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('man hier', None, None, 'man hier', None),
+    ('Rad hier', None, None, 'Rad hier', None),
 ]
 
 
 @pytest.mark.parametrize(("query", "temporal", "visual", "clip", "window"), UPSTREAM_AUTO)
-def test_registering_french_keeps_english_and_dutch_selection(
+def test_registering_french_keeps_upstream_selection(
     query, temporal, visual, clip, window
 ):
     names = ("Rode Auto",)
@@ -479,7 +488,7 @@ def test_registering_french_keeps_english_and_dutch_selection(
 
 
 @pytest.mark.parametrize(("query", "temporal", "visual", "clip", "window"), UPSTREAM_AUTO)
-async def test_registering_french_keeps_english_and_dutch_pipeline(
+async def test_registering_french_keeps_upstream_pipeline(
     monkeypatch, query, temporal, visual, clip, window
 ):
     monkeypatch.setattr("keystone.search.time.time", lambda: NOW / 1000)
@@ -1056,11 +1065,11 @@ async def test_review_pipeline_keeps_dayparts_out_of_visual_text(
         ("l'auto", FRENCH),
         ("un taxi", FRENCH),
         ("le tracteur dans la grange", FRENCH),
-        # Words German also uses need another French word.
-        ("grosse auto", None),
-        ("grosses autos", None),
-        ("des autos", None),
-        ("velo", None),
+        # Words German also uses stay German without another French word.
+        ("grosse auto", GERMAN),
+        ("grosses autos", GERMAN),
+        ("des autos", GERMAN),
+        ("velo", GERMAN),
         ("grosse voiture", FRENCH),
         ("des chiens", FRENCH),
         ("velo rouge", FRENCH),
@@ -1069,6 +1078,13 @@ async def test_review_pipeline_keeps_dayparts_out_of_visual_text(
         # A Dutch time is not overridden by a word French also has; a shared date form is.
         ("pantalon gisteren", DUTCH),
         ("kat hier", DUTCH),
+        # A lone "hier" is "here" in Dutch and German.
+        ("Hund hier", GERMAN),
+        ("man hier", None),
+        ("red car hier", None),
+        ("red car hier soir", FRENCH),
+        ("chat hier", None),
+        ("chat noir hier", FRENCH),
         ("pantalon 03-12-2026", FRENCH),
         ("hond 03-12-2026", DUTCH),
     ],

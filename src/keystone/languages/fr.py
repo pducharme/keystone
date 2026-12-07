@@ -1298,6 +1298,9 @@ def detect_temporal(query: str) -> bool:
         # So do a compact "2h" ("2h ago") and a month abbreviation English shares ("2 oct").
         if (match["bare"] and not match["bare_meridiem"]) or _SHARED_MONTH_DAY.fullmatch(source):
             continue
+        # A lone "hier" is "here" in Dutch and German ("kat hier"); "hier soir" is French.
+        if source == "hier":
+            continue
         return True
     return False
 
