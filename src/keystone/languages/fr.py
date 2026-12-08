@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import calendar
+import itertools
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator
@@ -216,6 +217,8 @@ _OBJECTS = {
     "trash can": "poubelle|bac à ordures|bac à déchets",
     "trash cans": "poubelles",
     "recycling bin": "bac de recyclage|bac bleu",
+    "poster": "affiche",
+    "posters": "affiches",
 }
 _COLOR_GROUPS = {
     "navy blue": "bleu marine",
@@ -357,6 +360,12 @@ _VISUAL = {
     # "homme qui marche" reads better for CLIP as "man walking" than "man who walking".
     "qui": _DROP,
     "s'": _DROP,
+    # French phrases English borrowed whole stay as written, and are no evidence of French.
+    "cul de sac": "cul de sac",
+    "cul-de-sac": "cul-de-sac",
+    "film noir": "film noir",
+    "à la carte": "à la carte",
+    "à la mode": "à la mode",
 }
 
 
@@ -383,6 +392,21 @@ _SHARED_WORDS = frozenset(
         "anorak",
         "bermuda",
         "automobile",
+        # Dutch or German words as well: "in de pantalon", "op het trottoir", "am Perron",
+        # "in der Galerie", "vor der Barriere", "Autobus", "Blouson", Dutch "tricot" and "pas"
+        # (only). The prepositions "dans" and "vers" stay French although Dutch has them too,
+        # as "dance" and "fresh".
+        "autobus",
+        "barriere",
+        "blouson",
+        "blousons",
+        "galerie",
+        "pantalon",
+        "pantalons",
+        "pas",
+        "perron",
+        "tricot",
+        "trottoir",
         "claire",
         "jean",
         "masque",
@@ -457,7 +481,10 @@ _SHARED_WORDS = frozenset(
 # not "le mans", "les paul" or "d'angelo".
 _NEEDS_FRENCH_FOLLOWER = frozenset({"le", "les", "un", "une", "du", "de la", "aux", "l'", "d'"})
 _COMMAND = re.compile(
-    r"^(?:montre(?:-moi| moi)?|montrer|affiche(?:-moi| moi)?|afficher|trouve(?:-moi| moi)?|trouver"
+    # "affiche de L'Oréal" is a poster and "montre de luxe" a watch: before a bare "de" or "d'"
+    # these are nouns. The partitive "affiche de la neige", "affiche de l'eau" stays a command.
+    r"^(?!(?:affiche|montre)\s+(?:de\s+(?!(?-i:la\s|l['’]))|d['’]))"
+    r"(?:montre(?:-moi| moi)?|montrer|affiche(?:-moi| moi)?|afficher|trouve(?:-moi| moi)?|trouver"
     r"|cherche|chercher|recherche|rechercher|je cherche)"
     r"(?:\s+(?:tous les|toutes les|les|des|un|une|le|la)(?=\s)|\s+l['’](?=\w))?"
     r"(?:\s+(?:[ée]v[ée]nements|images|vid[ée]os|clips)\s+(?:de|avec|du|des|d['’](?=\w)))?"
@@ -574,7 +601,13 @@ def _swap_adjective(match: re.Match[str]) -> str:
 
 
 def _hair(match: re.Match[str]) -> str:
-    words = [_HAIR_WORDS[_norm(match[name])] for name in ("first", "second") if match[name]]
+    # IGNORECASE also matches Unicode case folds ("griſ", "LİVREUR") that are not keys; such a
+    # word keeps its spelling.
+    words = [
+        _HAIR_WORDS.get(_norm(match[name]), match[name])
+        for name in ("first", "second")
+        if match[name]
+    ]
     # English puts length before colour: "cheveux blonds et longs" -> "long blond hair".
     words.sort(key=lambda word: word not in {"long", "short"})
     return ("with " if match["with"] else "") + " ".join(words) + " hair"
@@ -620,7 +653,7 @@ def translate_visual(query: str) -> str:
 
     def replace(match: re.Match[str]) -> str:
         phrase = _phrase(match)
-        english = _VISUAL[phrase]
+        english = _VISUAL.get(phrase, phrase)
         return match[0] if english == phrase or _preserve_homograph(match) else english
 
     query = re.sub(rf"{_DROP}[^\S\n]*", "", _VISUAL_PATTERN.sub(replace, query))
@@ -757,6 +790,8 @@ def _alternatives(terms: Iterable[str]) -> str:
 
 
 _NUMBER_KEYS = {_key(word): number for word, number in _NUMBERS.items()}
+# The first twelve entries of _MONTHS are the full names in calendar order.
+_MONTH_NUMBERS = {english: number for number, english in enumerate(list(_MONTHS.values())[:12], 1)}
 _WEEKDAY_KEYS = _lookup(_WEEKDAYS)
 _MONTH_KEYS = _lookup(_MONTHS)
 _UNIT_KEYS = _lookup(_AGO_UNITS)
@@ -808,11 +843,8 @@ _DURATION = (
     rf"|(?:de )?(?:la|le)) {_LAST} (?P<rolling_unit>{_UNIT})"
     rf"|depuis (?P<since>{_QTY}) (?P<since_unit>{_UNIT})(?! [0-9])"
 )
-_DMY = (
-    r"(?:le )?(?P<day>[0-9]{1,2})(?P<sep>[-/])(?P<month>[0-9]{1,2})"
-    r"(?:(?P=sep)(?P<year>[0-9]{4}|[0-9]{2}))?"
-)
-_SLASH_DATE = re.compile(r"[0-9]{1,2}/[0-9]{1,2}(?:/[0-9]{2,4})?")
+# Day-first numeric dates without a French word ("2-3-2026", "12/3") are no evidence of French.
+_BARE_DMY = re.compile(r"[0-9]{1,2}([-/])[0-9]{1,2}(?:\1[0-9]{2,4})?")
 _WEEKDAY = _alternatives(_WEEKDAYS)
 _MONTH = _alternatives(_MONTHS)
 _WEEKDAY_RANGE = (
@@ -820,13 +852,16 @@ _WEEKDAY_RANGE = (
     rf"(?P<last>{_WEEKDAY})"
 )
 _DAY = (
-    rf"(?:(?P<modifier>le|ce) )?(?P<weekday>{_WEEKDAY})"
+    # "Mardi gras" is a feast, also in English, not this week's Tuesday.
+    rf"(?:(?P<modifier>le|ce) )?(?P<weekday>{_WEEKDAY})(?! gras(?!\S))"
     rf"(?: (?P<post>derni(?:er|ère|ere)|pass(?:é|e|ée|ee)))?"
 )
 _DAY_NUMBER = r"(?:1er|premier|[0-9]{1,2})"
-# "du 2 au 5 mars", "entre le 28 novembre et le 1er décembre 2026".
+# "du 2 au 5 mars", "entre le 28 novembre et le 1er décembre 2026", "du 28 décembre 2025 au
+# 3 janvier 2026".
 _DATE_RANGE = (
-    rf"(?:du|de|entre(?: le)?) (?P<first_day>{_DAY_NUMBER})(?: (?P<first_month>{_MONTH}))? "
+    rf"(?:du|de|entre(?: le)?) (?P<first_day>{_DAY_NUMBER})"
+    rf"(?: (?P<first_month>{_MONTH})(?P<first_year> [0-9]{{4}})?)? "
     rf"(?:au|à|a|et(?: le)?|jusqu['’]au) (?P<last_day>{_DAY_NUMBER}) (?P<last_month>{_MONTH})"
     rf"(?P<range_year> [0-9]{{4}})?"
 )
@@ -838,15 +873,25 @@ _DATE_CUTOFFS = {
         for article in ("", " le")
     },
     "à partir du": "since",
+    "à partir de": "since",
     "jusqu'au": "until",
+    "jusqu'à": "until",
 }
 _DATE_CUTOFF_KEYS = _lookup(_DATE_CUTOFFS)
+_DATE_CUTOFF = _alternatives(_DATE_CUTOFFS)
 _MONTH_DAY = (
-    rf"(?:(?P<date_bound>{_alternatives(_DATE_CUTOFFS)}) |le )?(?:{_WEEKDAY} )?"
+    rf"(?:(?P<date_bound>{_DATE_CUTOFF}) |le )?(?:{_WEEKDAY} )?"
     rf"(?P<month_day>{_DAY_NUMBER}) (?P<month_name>{_MONTH})(?P<date_year> [0-9]{{4}})?"
 )
-# French abbreviations that English shares are no evidence of French: "2 oct", "15 nov".
-_SHARED_MONTH_DAY = re.compile(r"[0-9]{1,2} (?:sept|oct|nov|dec)(?: [0-9]{4})?")
+# Month forms English or German share are no evidence of French: "2 oct", "15 nov", "15 Mai".
+_SHARED_MONTH_DAY = re.compile(r"[0-9]{1,2} (?:sept|oct|nov|dec|mai)(?: [0-9]{4})?")
+_DMY = (
+    rf"(?:(?P<dmy_bound>{_DATE_CUTOFF}) |le )?"
+    r"(?P<day>[0-9]{1,2})(?P<sep>[-/])(?P<month>[0-9]{1,2})"
+    # Without a year, a count before a unit or an object is a quantity: "il y a 2-3 jours",
+    # "2-3 personnes".
+    rf"(?:(?P=sep)(?P<year>[0-9]{{4}}|[0-9]{{2}})|(?! (?:{_AGO_UNIT}|{_NOUN})(?!\S)))"
+)
 _MONTH_SPAN = (
     rf"(?P<prep>(?:en|durant|pendant|au mois de) |au mois d['’])(?P<span_month>{_MONTH})"
     rf"(?P<span_year> [0-9]{{4}})?"
@@ -860,6 +905,8 @@ _DAY_CUTOFF = (
     r"(?! (?:matin|soir|apr[èe]s-midi)(?!\S))"
 )
 _NAMED_SPAN = (
+    # "depuis hier soir" is that evening, as English reads "since yesterday evening".
+    r"(?P<span_since>(?:depuis|dès|[àa] partir de) |[àa] partir d['’])?"
     r"(?:(?:le|la|en|dans la|durant la|pendant la|au cours de la) |l['’])?"
     rf"(?P<span>{_alternatives(_SPANS)})"
 )
@@ -905,14 +952,41 @@ def _hour_minute(value: str) -> tuple[int, int, bool]:
     return hour, int(parts["minute"] or 0), parts["hour"].startswith("0") or not 1 <= hour <= 12
 
 
+# The parts of the day each clock qualifier fits: "cette nuit à 3 h du matin" agrees,
+# "cet après-midi à 3 h du soir" does not.
+_QUALIFIER_PARTS = {
+    "matin": ("morning", "night"),
+    "apres-midi": ("afternoon",),
+    "soir": ("evening", "night"),
+    "nuit": ("night", "evening"),
+}
+
+
+def _qualifier(meridiem: str) -> str:
+    return next(word for word in _QUALIFIER_PARTS if word in _key(meridiem))
+
+
 def _resolve(
     value: str, meridiem: str | None = None, daypart: str | None = None, *, range_end: bool = False
 ) -> tuple[int, int]:
     """Read a clock in the half of the day its qualifier or the query's part of the day names."""
     hour, minute, fixed = _hour_minute(value)
-    # "8 h du soir" is 20:00. "8 h du matin", "12 h du soir" and "0 h du soir" stay as written.
-    if meridiem and ("soir" in _key(meridiem) or "apres-midi" in _key(meridiem)) and 1 <= hour < 12:
-        hour += 12
+    if meridiem:
+        qualifier = _qualifier(meridiem)
+        if daypart is not None and daypart not in _QUALIFIER_PARTS[qualifier]:
+            raise ValueError("The search contains conflicting daypart qualifiers")
+        # "8 h du soir" is 20:00 and "11 h de la nuit" 23:00. "8 h du matin", "3 h de la nuit",
+        # "12 h du soir" and "0 h du soir" stay as written.
+        later = qualifier in {"soir", "apres-midi"} or (qualifier == "nuit" and hour >= 6)
+        if later and 1 <= hour < 12:
+            if fixed:
+                # A leading zero is a 24-hour clock: "07:00 du soir" contradicts itself.
+                raise ValueError("Explicit clock time conflicts with its daypart qualifier")
+            hour += 12
+        if (qualifier == "matin" and hour > 12) or (
+            qualifier == "nuit" and hour not in _DAYPART_HOURS["night"]
+        ):
+            raise ValueError("Explicit clock time conflicts with its daypart qualifier")
     if daypart is not None:
         hours = _DAYPART_HOURS[daypart]
         # A range may end on the hour that closes the part: "ce matin entre 10 h et midi".
@@ -972,15 +1046,18 @@ def _is_clock(query: str, match: re.Match[str], fields: dict[str, str | None]) -
 def _clock_range(fields: dict[str, str | None], daypart: str | None) -> str:
     start_meridiem, end_meridiem = fields["start_meridiem"], fields["end_meridiem"]
     end_hour, end_minute = _resolve(fields["end"], end_meridiem, daypart, range_end=True)
-    # One qualifier at the end covers both bounds in the same half of the day:
-    # "entre 7 h et 9 h du soir" is 19:00-21:00, "entre 11 h et 2 h de
-    # l'après-midi" is 11:00-14:00.
-    if (
-        end_meridiem
-        and not start_meridiem
-        and _hour_minute(fields["start"])[0] <= _hour_minute(fields["end"])[0]
-    ):
-        start_meridiem = end_meridiem
+    start_hour, _, start_fixed = _hour_minute(fields["start"])
+    if end_meridiem and not start_meridiem and not start_fixed:
+        if start_hour <= _hour_minute(fields["end"])[0]:
+            # One qualifier at the end covers both bounds in the same half of the day:
+            # "entre 7 h et 9 h du soir" is 19:00-21:00, "entre 1 h et 3 h de la nuit" is
+            # 01:00-03:00. A fixed start ("07:00", "23 h") is read as written.
+            start_meridiem = end_meridiem
+        elif _qualifier(end_meridiem) in {"matin", "nuit"} and start_hour < 12:
+            # A range that ends early in the morning starts the evening before: "entre 11 h et
+            # 2 h de la nuit" is 23:00-02:00. "entre 11 h et 2 h de l'après-midi" is
+            # 11:00-14:00.
+            start_meridiem = "du soir"
     start_hour, start_minute = _resolve(fields["start"], start_meridiem, daypart)
     if (
         fields["start_meridiem"]
@@ -1008,12 +1085,27 @@ def _alias(
 ) -> str:
     """Canonical English syntax for one match."""
     if fields["last_day"]:
-        year = fields["range_year"] or ""
         last_month = _MONTH_KEYS[_key(fields["last_month"])]
         first_month = _MONTH_KEYS[_key(fields["first_month"] or fields["last_month"])]
+        first_year, last_year = fields["first_year"], fields["range_year"]
+        # A range whose months run backwards crosses New Year: "du 28 décembre au 3 janvier
+        # 2026" starts in 2025, "du 28 décembre 2025 au 3 janvier" ends in 2026.
+        turn = int(_MONTH_NUMBERS[last_month] < _MONTH_NUMBERS[first_month])
+        if last_year and not first_year:
+            first_year = f" {int(last_year) - turn}"
+        elif first_year and not last_year:
+            last_year = f" {int(first_year) + turn}"
+        first_day, last_day = _day_number(fields["first_day"]), _day_number(fields["last_day"])
+        try:
+            # A leap year stands in for a missing year, so "du 29 février" stays valid.
+            date(int(first_year or 2000), _MONTH_NUMBERS[first_month], first_day)
+            date(int(last_year or 2000), _MONTH_NUMBERS[last_month], last_day)
+        except ValueError:
+            # "du 31 novembre au 2 décembre" must not quietly search 2 December alone.
+            return "invalid_local_date"
         return (
-            f"from {_day_number(fields['first_day'])} {first_month}{year} "
-            f"to {_day_number(fields['last_day'])} {last_month}{year}"
+            f"from {first_day} {first_month}{first_year or ''} "
+            f"to {last_day} {last_month}{last_year or ''}"
         )
     if fields["start"]:
         return _clock_range(fields, daypart)
@@ -1059,12 +1151,21 @@ def _alias(
         except ValueError:
             # A bad DMY token must not be reinterpreted as a US-style slash date.
             return "invalid_local_date"
-        return day_anchor.isoformat() if raw_year else f"{day} {calendar.month_name[month].lower()}"
+        anchor = (
+            day_anchor.isoformat() if raw_year else f"{day} {calendar.month_name[month].lower()}"
+        )
+        # "avant le 03-12-2026" bounds the search as "avant le 3 décembre 2026" does.
+        cutoff = _DATE_CUTOFF_KEYS.get(_key(fields["dmy_bound"] or ""))
+        return f"@{cutoff} {anchor}" if cutoff else anchor
     if fields["bound_day"]:
         bound = "since" if fields["day_from"] else _BOUND_KEYS[_key(fields["day_bound"])]
         return f"@{bound} {_SPAN_KEYS[_key(fields['bound_day'])]}"
     if fields["span"]:
-        return _qualified(_SPAN_KEYS[_key(fields["span"])])
+        alias = _SPAN_KEYS[_key(fields["span"])]
+        if fields["span_since"] and alias != "recent_overnight":
+            # English composes "since" with a plain part of the day, not with "@evening".
+            return f"since {alias}"
+        return _qualified(alias)
     if fields["weekday"]:
         weekday = _WEEKDAY_KEYS[_key(fields["weekday"])]
         if fields["post"]:
@@ -1091,8 +1192,10 @@ def _aliases(query: str) -> Iterator[tuple[re.Match[str], str]]:
     found = [(match, fields) for match, fields in found if not _skipped(query, match, fields)]
     daypart = None
     if any(_is_clock(query, match, fields) for match, fields in found):
-        # A named part of the day sets the half of the day of a clock: "hier soir à 8 h".
-        parts = {part for _, fields in found if (part := _daypart(fields))}
+        # A named part of the day sets the half of the day of a clock: "hier soir à 8 h". Two
+        # of them leave the clock's day unknown, even when they agree: "hier soir et ce soir à
+        # 8 h".
+        parts = [part for _, fields in found if (part := _daypart(fields))]
         if len(parts) > 1:
             raise ValueError("The search contains conflicting daypart qualifiers")
         daypart = next(iter(parts), None)
@@ -1113,8 +1216,13 @@ def _phrase(match: re.Match[str]) -> str:
 _ENGLISH_CONTEXT = {
     "auto": re.compile(r"\s+(?:parts|insurance|shop|repair|body)\b", re.IGNORECASE),
     "jean": re.compile(r"\s+(?:jackets?|shirts?|skirts?|vests?|shorts|overalls)\b", re.IGNORECASE),
-    # "pickup truck" is already English and must not become "pickup truck truck".
-    **dict.fromkeys(("pickup", "pick-up"), re.compile(r"\s+trucks?\b", re.IGNORECASE)),
+    # "pickup truck" and "parking lot" are already English and must not become "pickup truck
+    # truck" or "parking lot lot"; neither must "pickup parking lot".
+    **dict.fromkeys(
+        ("pickup", "pick-up"),
+        re.compile(r"\s+(?:trucks?|parking|lots?|area|spot|zone)\b", re.IGNORECASE),
+    ),
+    "parking": re.compile(r"\s+(?:lots?|spaces?|spots?|garages?|meters?)\b", re.IGNORECASE),
 }
 # French words that are also English words stay English after an English determiner
 # ("a jean jacket", "the court", "my son", "a robe"). French "il a" / "qui a" is not one.
@@ -1174,6 +1282,8 @@ _ENGLISH_BEFORE = {
         verb: re.compile(r"\b(?:who|she|he|they|we|you|i|to|will|can)\s+$", re.IGNORECASE)
         for verb in ("arrive", "court", "part", "passe", "sort", "conduit")
     },
+    # The make-up: "woman wearing rouge". The colour follows a French noun instead.
+    "rouge": re.compile(r"\b(?:wearing|wears|wore|with|and|some|her|the|a)\s+$", re.IGNORECASE),
 }
 _VEHICLE_WORDS = (
     OBJECT_FILTER_WORDS["vehicle"]
@@ -1207,7 +1317,29 @@ _PLACE_WORDS = frozenset(
     )
     for spelling in _spellings(_OBJECTS[english])
 )
-_DESCRIBED_WORDS = frozenset(_norm(form) for form in _OBJECT_FORMS) - _PLACE_WORDS
+_OBJECT_WORDS = frozenset(_norm(form) for form in _OBJECT_FORMS)
+# "Jean" is a first name before it is "jeans": "Jean de la Fontaine" is a name.
+_DESCRIBED_WORDS = _OBJECT_WORDS - _PLACE_WORDS - {"jean"}
+# Colours and traits that move before their noun: "L'Auto Rouge" is "L'Rouge Auto" by the
+# time elisions are read.
+_MOVED_WORDS = frozenset(
+    _norm(spelling)
+    for forms in (*_COLOR_GROUPS.values(), *_SHADE_GROUPS.values(), _PARKED, _BALD, _BEARDED)
+    for spelling in _spellings(forms)
+)
+
+
+def _describes_object(text: str, start: int) -> bool:
+    """Whether an object, perhaps after moved colours or traits, starts at ``start``."""
+    while (word := _VISUAL_PATTERN.match(text, start)) is not None:
+        if _phrase(word) in _OBJECT_WORDS:
+            return True
+        if _phrase(word) not in _MOVED_WORDS:
+            return False
+        start = len(text) - len(text[word.end() :].lstrip())
+    return False
+
+
 _NEGATION_WORDS = [
     *(
         spelling
@@ -1225,17 +1357,35 @@ _TEMPORAL_WORDS = frozenset(
 )
 _ELISION = re.compile(r"^(?:[ldjnsc]|qu)'")
 _LAST_WORD = re.compile(r"([\w'’-]+)\s+$")
+_NAME_ELISION = re.compile(r"(?<![\w'’-])[ldLD]['’]$")
 
 
 def _preserve_homograph(match: re.Match[str]) -> bool:
     phrase = _phrase(match)
     left = match.string[max(0, match.start() - 24) : match.start()]
-    # An elision before a capital belongs to a name ("d'Angelo", "L'Oréal"), unless it follows
-    # a French word: "livreur d'Amazon".
+    # The rest of a name after its elision stays too: "L'Est", "d'Est".
+    if (
+        match[0][:1].isupper()
+        and _NAME_ELISION.search(left)
+        and not _describes_object(match.string, match.start())
+    ):
+        return True
+    # An elision before a capital belongs to a name ("d'Angelo", "L'Oréal"), unless the
+    # capitalised word is French ("L'Auto", "D'Entrée") or a French word other than a joiner
+    # comes before "d'": "livreur d'Amazon", but "près de d'Angelo". "L'" stays with its name:
+    # "affiche de L'Oréal".
     if len(phrase) <= 3 and phrase.endswith("'"):
-        following = match.string[match.end() : match.end() + 1]
+        if not match.string[match.end() : match.end() + 1].isupper():
+            return False
+        if _describes_object(match.string, match.end()):
+            return False
         previous = _LAST_WORD.search(left)
-        return following.isupper() and not (previous and is_visual_term(previous[1]))
+        return (
+            phrase == "l'"
+            or previous is None
+            or _norm(previous[1]) in NAME_JOINERS
+            or not is_visual_term(previous[1])
+        )
     if _key(phrase) in _ENGLISH_HOMOGRAPHS and _AFTER_ENGLISH_DETERMINER.search(left):
         return True
     before = _ENGLISH_BEFORE.get(phrase)
@@ -1261,7 +1411,10 @@ def is_proper_name(match: re.Match[str]) -> bool:
     if any(_key(word) in _TEMPORAL_WORDS for word in words):
         return False
     # Title Case descriptions are phrases, not names: "Voiture de Police", "Raton Laveur".
-    if all(word in _VISUAL for word in words) or not _VISUAL_PATTERN.sub("", phrase).strip():
+    # "en" only joins a colour ("L'HOMME EN NOIR"), so it is no name on its own either.
+    if all(word in _VISUAL for word in words) or not {*_VISUAL_PATTERN.sub("", phrase).split()} - {
+        "en"
+    }:
         return False
     # A name does not begin inside a phrase: "Livraison de FedEx" in "Camion de Livraison de
     # FedEx".
@@ -1275,6 +1428,21 @@ def is_proper_name(match: re.Match[str]) -> bool:
         following = match[0].split()[len(head[0].split()) :]
         if following and following[0][0].islower():
             return False
+    # So does an object with its modifiers before a joiner: "Vélo Bleu de Jean Tremblay",
+    # "Grand Camion de FedEx", "L'Auto de Jean Tremblay". A place word keeps its name: "Maison
+    # de Jean Tremblay", "Petite Rue de la Gare".
+    tokens = match[0].split()
+    lead = [
+        _ELISION.sub("", _norm(token))
+        for token in itertools.takewhile(lambda token: token[0].isupper(), tokens)
+    ]
+    if (
+        len(lead) < len(tokens)
+        and all(word in _VISUAL or word in _KNOWN_MAKES for word in lead)
+        and any(word in _DESCRIBED_WORDS or word in _KNOWN_MAKES for word in lead)
+        and not any(word in _PLACE_WORDS for word in lead)
+    ):
+        return False
     # Colour descriptions of known vehicle makes remain visual phrases in either order.
     first, second = words[0], words[1]
     return not (
@@ -1292,14 +1460,16 @@ def detect_temporal(query: str) -> bool:
         return True
     for match, alias in found:
         source = match[0]
-        # Slash dates and "a 15:30" also occur in English, so they only parse selected French.
-        if alias == source or _SLASH_DATE.fullmatch(source) or source.startswith("a "):
+        # Day-first dates ("2-3-2026", "12/3") also occur in Dutch, German and English, and "a
+        # 15:30" in English, so they only parse selected French.
+        if alias == source or _BARE_DMY.fullmatch(source) or source.startswith("a "):
             continue
-        # So do a compact "2h" ("2h ago") and a month abbreviation English shares ("2 oct").
+        # So do a compact "2h" ("2h ago") and a month form English or German shares ("2 oct").
         if (match["bare"] and not match["bare_meridiem"]) or _SHARED_MONTH_DAY.fullmatch(source):
             continue
         # A lone "hier" is "here" in Dutch and German ("kat hier"); "hier soir" is French.
-        if source == "hier":
+        # Unaccented "soiree" and "matinee" are English words.
+        if source in {"hier", "soiree", "matinee"}:
             continue
         return True
     return False
@@ -1312,6 +1482,9 @@ def detect_visual(query: str, french_command: bool = False) -> bool:
         if _preserve_homograph(match):
             continue
         phrase = _phrase(match)
+        if phrase not in _VISUAL:
+            # A Unicode case fold of a known word ("ſac") is not a key.
+            continue
         if phrase in _NEEDS_FRENCH_FOLLOWER:
             following = len(query) - len(query[match.end() :].lstrip())
             if _VISUAL_PATTERN.match(query, following) is None:
@@ -1319,6 +1492,6 @@ def detect_visual(query: str, french_command: bool = False) -> bool:
             return True
         if phrase not in _SHARED_WORDS:
             return True
-        if french_command and _VISUAL[phrase] != phrase:
+        if french_command and _VISUAL.get(phrase, phrase) != phrase:
             return True
     return False

@@ -393,8 +393,8 @@ def test_auto_selection(query, default, expected):
     assert select_language(query, "auto", default, ()) is expected
 
 
-# English, Dutch and German queries with language "auto" on unmodified upstream 07cb468, which
-# has no French profile: the language selected for the time and for the visual text, the text
+# English, Dutch and German queries with language "auto" on unmodified upstream 07cb468 or
+# b118cc7 (same search code), which have no French profile: the language selected for the time and for the visual text, the text
 # sent to CLIP and the local time window at NOW. Registering French must not change any of them.
 UPSTREAM_AUTO = [
     ('blue car yesterday', None, None, 'blue car', ('2026-12-02 00:00', '2026-12-03 00:00')),
@@ -475,6 +475,59 @@ UPSTREAM_AUTO = [
     ('Person am 2. Dezember', 'de', None, 'Person', ('2026-12-02 00:00', '2026-12-03 00:00')),
     ('man hier', None, None, 'man hier', None),
     ('Rad hier', None, None, 'Rad hier', None),
+    # Second review: words and date forms French shares with Dutch, German or English.
+    ('de rode auto hier 03-12-2026', 'nl', None, 'de red car hier', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('kat hier 2-3-2026', 'nl', 'nl', 'cat hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('Auto hier 2-3-2026', 'nl', None, 'Auto hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('Velo hier 03-12-2026', 'de', 'de', 'bicycle hier', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('grosse Autos hier 03-12-2026', 'de', 'de', 'big cars hier', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('Auto hier 15 Mai', 'de', None, 'Auto hier', ('2026-05-15 00:00', '2026-05-16 00:00')),
+    ('man in de pantalon gisteren', 'nl', None, 'man in de pantalon', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('dames in de auto op 03-12-2026', 'nl', None, 'dames in de auto', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('Hund hier in der Galerie', 'de', 'de', 'dog hier in the Galerie', None),
+    ('car parked in the cul de sac', None, None, 'car parked in the cul de sac', None),
+    ('de auto hier 2-3-2026', 'nl', None, 'de auto hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('auto hier 03-12-2026', 'nl', None, 'auto hier', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('de dame hier 03-12-2026', 'de', None, 'de dame hier', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('dames hier 2-3-2026', 'nl', None, 'dames hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('Dame hier 2-3-2026', 'de', None, 'Dame hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('Velo hier 15 Mai', 'de', 'de', 'bicycle hier', ('2026-05-15 00:00', '2026-05-16 00:00')),
+    ('Moto hier 15 Mai', 'de', None, 'Moto hier', ('2026-05-15 00:00', '2026-05-16 00:00')),
+    ('taxi hier 03-12-2026', 'nl', None, 'taxi hier', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('kat hier 2-3', 'nl', 'nl', 'cat hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('de rode auto 2-3', 'nl', None, 'de red car', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('pantalon 03-12-2026', 'nl', None, 'pantalon', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('pantalon hier', None, None, 'pantalon hier', None),
+    ('dame met pantalon hier 03-12-2026', 'de', None, 'dame met pantalon hier', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('man op de trottoir hier 03-12-2026', 'nl', None, 'man op de trottoir hier', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('trein op het perron hier', 'nl', 'nl', 'trein op the perron hier', None),
+    ('Hund am Perron hier 2-3-2026', 'de', 'de', 'dog at the Perron hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('Auto vor der Barriere hier 03-12-2026', 'de', 'de', 'car in front of the Barriere hier', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('Autobus hier 03-12-2026', 'nl', None, 'Autobus hier', ('2026-12-03 00:00', '2026-12-04 00:00')),
+    ('Galerie hier 2-3-2026', 'nl', None, 'Galerie hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('grosse Galerie', 'de', 'de', 'big Galerie', None),
+    ('Bild in der Galerie 15 Mai', 'de', 'de', 'Bild in the Galerie', ('2026-05-15 00:00', '2026-05-16 00:00')),
+    ('2-3 dogs hier', 'nl', None, 'dogs hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('car parked in a cul-de-sac yesterday', None, None, 'car parked in a cul-de-sac', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('dog in the cul de sac 2-3-2026', 'nl', None, 'dog in the cul de sac', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('Mardi Gras parade yesterday', None, None, 'Mardi Gras parade', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('people at the soiree', None, None, 'people at the soiree', None),
+    ('people at the matinee', None, None, 'people at the matinee', None),
+    ('woman wearing rouge', None, None, 'woman wearing rouge', None),
+    ('film noir poster', None, None, 'film noir poster', None),
+    ("L'Oreal poster yesterday", None, None, "L'Oreal poster", ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ("D'Angelo hier", None, None, "D'Angelo hier", None),
+    ('person in a pickup parking lot', None, None, 'person in a pickup parking lot', None),
+    ('Hund seit gestern Abend', 'de', 'de', 'dog', ('2026-12-02 18:00', '2026-12-03 00:00')),
+    ('pie à la mode on the table', None, None, 'pie à la mode on the table', None),
+    ('kat pas gisteren gezien', 'nl', 'nl', 'cat pas gezien', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('Mann im Blouson hier', 'de', 'de', 'man in the Blouson hier', None),
+    ('2-3 personen bij de deur', 'nl', 'nl', 'people near de door', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    ('Auto hier 2. Mai', 'de', None, 'Auto hier', ('2026-05-02 00:00', '2026-05-03 00:00')),
+    ('Hund des Nachbarn hier', 'de', 'de', 'dog of the Nachbarn hier', None),
+    ('du bist hier', None, None, 'du bist hier', None),
+    ('Auto hier um 15h30', None, None, 'Auto hier um 15h30', None),
+    ('kat hier 2/3/2026', 'nl', 'nl', 'cat hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
 ]
 
 
@@ -1075,7 +1128,8 @@ async def test_review_pipeline_keeps_dayparts_out_of_visual_text(
         ("velo rouge", FRENCH),
         ("vélo", FRENCH),
         ("kids in bonnets yesterday", None),
-        # A Dutch time is not overridden by a word French also has; a shared date form is.
+        # Neither a word French shares ("pantalon" is Dutch too) nor a day-first date is
+        # evidence of French.
         ("pantalon gisteren", DUTCH),
         ("kat hier", DUTCH),
         # A lone "hier" is "here" in Dutch and German.
@@ -1085,7 +1139,8 @@ async def test_review_pipeline_keeps_dayparts_out_of_visual_text(
         ("red car hier soir", FRENCH),
         ("chat hier", None),
         ("chat noir hier", FRENCH),
-        ("pantalon 03-12-2026", FRENCH),
+        ("pantalon 03-12-2026", DUTCH),
+        ("pantalon rouge 03-12-2026", FRENCH),
         ("hond 03-12-2026", DUTCH),
     ],
 )
@@ -1269,3 +1324,266 @@ def test_review_english_on_keeps_us_slash_date_order():
 def test_review_documented_night_and_last_month(phrase, now, start, end):
     result = parse_time_window(f"chien {phrase}", ms(now), TZ.key, language=FRENCH)
     assert (result["startTime"], result["endTime"]) == (ms(start), ms(end))
+
+
+# Second review, item 1: French still reads its own words and "hier" once it is the language.
+@pytest.mark.parametrize(
+    ("query", "configured", "start", "end", "visual"),
+    [
+        ("voiture rouge hier", "auto", "2026-12-02 00:00", "2026-12-03 00:00", "red car"),
+        ("voiture rouge hier", "fr", "2026-12-02 00:00", "2026-12-03 00:00", "red car"),
+        ("auto hier", "fr", "2026-12-02 00:00", "2026-12-03 00:00", "car"),
+        ("chien 03-12-2026", "auto", "2026-12-03 00:00", "2026-12-04 00:00", "dog"),
+        ("pantalon rouge 03-12-2026", "auto", "2026-12-03 00:00", "2026-12-04 00:00", "red pants"),
+    ],
+)
+async def test_review2_french_keeps_shared_forms_when_selected(
+    monkeypatch, query, configured, start, end, visual
+):
+    monkeypatch.setattr("keystone.search.time.time", lambda: NOW / 1000)
+    config = Config()
+    config.search.language = configured
+    config.search.translation.enabled = True
+    svc, embed = service(config)
+
+    result = await svc._handle_nl_parse({"querySentence": query})
+    assert (result["startTime"], result["endTime"]) == (ms(start), ms(end))
+    embed.embed_text.assert_awaited_once_with(visual)
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("le 03-12-2026", FRENCH),
+        ("avant le 03-12-2026", FRENCH),
+        ("03-12-2026", DUTCH),
+        ("15 Mai", GERMAN),
+        ("le 15 mai", FRENCH),
+        ("Mardi Gras parade", None),
+        ("people at the soiree", None),
+        ("chien en soirée", FRENCH),
+        ("car parked in the cul de sac", None),
+        ("L'Auto", FRENCH),
+        ("L'Oréal", None),
+    ],
+)
+def test_review2_auto_selection(query, expected):
+    assert select_language(query, "auto", "en", ()) is expected
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("voiture dans le cul-de-sac", "car in the cul-de-sac"),
+        ("voiture dans le cul de sac", "car in the cul de sac"),
+        ("affiche de film noir", "poster of film noir"),
+        ("menu à la carte", "menu à la carte"),
+        ("woman wearing rouge", "woman wearing rouge"),
+        ("woman with rouge", "woman with rouge"),
+        ("une femme en rouge", "a woman in red"),
+        ("manteau rouge", "red coat"),
+        # Nit: "pickup" and "parking" before an English noun are already English.
+        ("person in a pickup parking lot", "person in a pickup parking lot"),
+        ("parking lot", "parking lot"),
+        ("pickup rouge dans le parking", "red pickup truck in the parking lot"),
+    ],
+)
+def test_review2_borrowed_and_english_phrases(query, expected):
+    assert translate_dictionary(query, FRENCH, ()) == expected
+
+
+def test_review2_mardi_gras_is_not_a_tuesday():
+    query = "défilé du mardi gras"
+    assert parse_time_window(query, NOW, TZ.key, language=FRENCH) == {"visualQuery": query}
+
+
+# Second review, item 2: Unicode case folds match the patterns but are not dictionary keys.
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("un ſac rouge", "a red ſac"),
+        ("LİVREUR", "LİVREUR"),
+        ("femme aux cheveux griſ", "woman with griſ hair"),
+        ("CHİEN NOİR", "CHİEN NOİR"),
+        ("KAYAK", "KAYAK"),
+    ],
+)
+def test_review2_unicode_case_folds_do_not_fail(query, expected):
+    assert translate_dictionary(query, FRENCH, ()) == expected
+    for profile in LANGUAGES.values():
+        profile.detect_visual(query, True)
+        profile.detect_temporal(query)
+    select_language(query, "auto", "en", ())
+
+
+@pytest.mark.parametrize("language", ["fr", "auto"])
+async def test_review2_pipeline_unicode_case_fold(monkeypatch, language):
+    monkeypatch.setattr("keystone.search.time.time", lambda: NOW / 1000)
+    config = Config()
+    config.search.language = language
+    config.search.translation.enabled = True
+    svc, embed = service(config)
+    request_id, frame = make_request("NL_PARSE", {"querySentence": "un ſac rouge hier"})
+    response = decode_message(await svc.handle_frame(frame))
+    assert response.header["id"] == request_id
+    assert response.header["error"] is None
+    embed.embed_text.assert_awaited_once_with("a red ſac")
+
+
+# Second review, item 3: a capitalised elision before a French word is still French.
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("L'Auto", "the car"),
+        ("L'Auto Rouge", "the red car"),
+        ("L’Auto Bleu Foncé", "the dark blue car"),
+        ("L'Homme en Noir", "the man in black"),
+        ("L'HOMME EN NOIR", "the man in black"),
+        ("L'Entrée", "the driveway"),
+        ("D'Entrée", "of driveway"),
+        # Names keep their elision and the rest of their spelling.
+        ("personne près de d'Angelo", "person near d'Angelo"),
+        ("personne près de L'Oréal", "person near L'Oréal"),
+        ("L'Est", "L'Est"),
+        ("L'Orange", "L'Orange"),
+        ("livreur d'Amazon", "delivery person of Amazon"),
+    ],
+)
+def test_review2_capitalised_elisions(query, expected):
+    assert translate_dictionary(query, FRENCH, ()) == expected
+
+
+@pytest.mark.parametrize(
+    ("query", "visual", "expected"),
+    [
+        # Before a bare "de", "affiche" is a poster and "montre" a watch, not a command.
+        ("affiche de L'Oréal", "affiche de L'Oréal", "poster of L'Oréal"),
+        ("montre de luxe", "montre de luxe", "montre of luxe"),
+        ("affiche les chiens", "chiens", "dogs"),
+        ("affiche des chiens", "chiens", "dogs"),
+    ],
+)
+def test_review2_command_or_noun(query, visual, expected):
+    result = parse_time_window(query, NOW, TZ.key, language=FRENCH)
+    assert result["visualQuery"] == visual
+    assert translate_dictionary(visual, FRENCH, ()) == expected
+
+
+# Second review, item 4: clock qualifiers and named parts of the day.
+@pytest.mark.parametrize(
+    "query",
+    [
+        "chien ce soir entre 07:00 et 9 h du soir",
+        "chien cet après-midi à 3 h du soir",
+        "chien hier soir et ce soir à 8 h",
+        "chien hier soir et hier soir à 8 h",
+        "chien à 07:00 du soir",
+        "chien à 15 h du matin",
+        "chien à 08 h de la nuit",
+        "chien ce matin à 3 h de la nuit",
+    ],
+)
+def test_review2_rejects_conflicting_clock_qualifiers(query):
+    with pytest.raises(ValueError, match="daypart"):
+        parse_time_window(query, NOW, TZ.key, language=FRENCH)
+
+
+@pytest.mark.parametrize(
+    ("phrase", "start", "end"),
+    [
+        ("entre 11 h et 2 h de la nuit", "12-03 23:00", "12-04 02:00"),
+        ("entre 11 h et 2 h du matin", "12-03 23:00", "12-04 02:00"),
+        ("entre 10 h et 2 h du matin", "12-03 22:00", "12-04 02:00"),
+        ("entre 1 h et 3 h de la nuit", "12-03 01:00", "12-03 03:00"),
+        ("entre 11 h et 2 h de l'après-midi", "12-03 11:00", "12-03 14:00"),
+        # A fixed start is read as written.
+        ("entre 07:00 et 9 h du soir", "12-03 07:00", "12-03 21:00"),
+        ("à 11 h de la nuit", "12-03 22:55", "12-03 23:05"),
+        ("à 3 h de la nuit", "12-03 02:55", "12-03 03:05"),
+        ("cette nuit à 11 h du soir", "12-02 22:55", "12-02 23:05"),
+        ("ce soir à 11 h de la nuit", "12-03 22:55", "12-03 23:05"),
+        ("cette nuit entre 11 h et 2 h du matin", "12-02 23:00", "12-03 02:00"),
+        ("ce matin à 8 h du matin", "12-03 07:55", "12-03 08:05"),
+        # "depuis" before a part of the day reads as English "since yesterday evening".
+        ("depuis hier soir", "12-02 18:00", "12-03 00:00"),
+        ("à partir d'hier soir", "12-02 18:00", "12-03 00:00"),
+        ("depuis ce matin", "12-03 05:00", "12-03 12:00"),
+    ],
+)
+def test_review2_clock_qualifier_windows(phrase, start, end):
+    result = parse_time_window(f"chien {phrase}", NOW, TZ.key, language=FRENCH)
+    assert result["visualQuery"] == "chien"
+    assert (result["startTime"], result["endTime"]) == (ms(f"2026-{start}"), ms(f"2026-{end}"))
+
+
+# Second review, item 5 and the optional cutoffs: dates around New Year and numeric bounds.
+@pytest.mark.parametrize(
+    ("phrase", "start", "end"),
+    [
+        ("du 28 décembre au 3 janvier 2026", "2025-12-28 00:00", "2026-01-04 00:00"),
+        ("du 28 décembre 2025 au 3 janvier 2026", "2025-12-28 00:00", "2026-01-04 00:00"),
+        ("du 28 décembre 2025 au 3 janvier", "2025-12-28 00:00", "2026-01-04 00:00"),
+        ("entre le 28 décembre 2025 et le 3 janvier 2026", "2025-12-28 00:00", "2026-01-04 00:00"),
+        ("du 30 novembre au 2 décembre 2026", "2026-11-30 00:00", "2026-12-03 00:00"),
+        ("jusqu'à 2 décembre", "1970-01-01 00:00+00:00", "2026-12-02 00:00"),
+        ("à partir de 2 décembre", "2026-12-02 00:00", "2026-12-03 17:00"),
+        ("avant le 03-12-2026", "1970-01-01 00:00+00:00", "2026-12-03 00:00"),
+        ("depuis le 02/12/2026", "2026-12-02 00:00", "2026-12-03 17:00"),
+        ("jusqu'au 02-12-2026", "1970-01-01 00:00+00:00", "2026-12-02 00:00"),
+        ("après le 01-12-2026", "2026-12-02 00:00", "2026-12-03 17:00"),
+        ("dès le 1-12", "2026-12-01 00:00", "2026-12-03 17:00"),
+    ],
+)
+def test_review2_date_ranges_and_numeric_cutoffs(phrase, start, end):
+    result = parse_time_window(f"chien {phrase}", NOW, TZ.key, language=FRENCH)
+    assert result["visualQuery"] == "chien"
+    assert (result["startTime"], result["endTime"]) == (ms(start), ms(end))
+
+
+@pytest.mark.parametrize(
+    "query", ["chien du 31 novembre au 2 décembre", "chien du 29 février au 2 mars 2027"]
+)
+def test_review2_impossible_range_day_is_not_searched(query):
+    assert "startTime" not in parse_time_window(query, NOW, TZ.key, language=FRENCH)
+
+
+# Second review, optional: Title Case descriptions with modifiers before a name.
+@pytest.mark.parametrize(
+    ("query", "expected", "names"),
+    [
+        ("Vélo Bleu de Jean Tremblay", "blue bicycle of Jean Tremblay", ["Jean Tremblay"]),
+        ("Fourgon Blanc de FedEx", "white van of FedEx", []),
+        ("Chien Noir de Marie Tremblay", "black dog of Marie Tremblay", ["Marie Tremblay"]),
+        ("Grand Camion de FedEx Canada", "big truck of FedEx Canada", ["FedEx Canada"]),
+        ("L'Auto de Jean Tremblay", "the car of Jean Tremblay", ["Jean Tremblay"]),
+        # A place word keeps its name, and "Jean" is a first name.
+        ("Maison de Jean Tremblay", "Maison de Jean Tremblay", ["Maison de Jean Tremblay"]),
+        ("Rue de la Montagne", "Rue de la Montagne", ["Rue de la Montagne"]),
+        (
+            "Petite Maison de Jean Tremblay",
+            "Petite Maison de Jean Tremblay",
+            ["Petite Maison de Jean Tremblay"],
+        ),
+        ("Jean de la Fontaine", "Jean de la Fontaine", ["Jean de la Fontaine"]),
+        ("statue de Jean de la Fontaine", "statue of Jean de la Fontaine", ["Jean de la Fontaine"]),
+    ],
+)
+def test_review2_title_case_descriptions_with_modifiers(query, expected, names):
+    assert [match[0] for match in protected_spans(query, (), FRENCH)] == names
+    assert translate_dictionary(query, FRENCH, ()) == expected
+
+
+# Second review, adversarial pass: a day-first pair before a unit or an object is a count.
+@pytest.mark.parametrize(
+    ("query", "window", "visual"),
+    [
+        ("chien il y a 2-3 jours", None, "chien il y a 2-3 jours"),
+        ("2-3 personnes hier", ("2026-12-02 00:00", "2026-12-03 00:00"), "2-3 personnes"),
+        ("chien le 3-12 à 15 h", ("2026-12-03 14:55", "2026-12-03 15:05"), "chien"),
+    ],
+)
+def test_review2_quantity_pairs_are_not_dates(query, window, visual):
+    result = parse_time_window(query, NOW, TZ.key, language=FRENCH)
+    assert result["visualQuery"] == visual
+    expected = (ms(window[0]), ms(window[1])) if window else (None, None)
+    assert (result.get("startTime"), result.get("endTime")) == expected
