@@ -393,18 +393,26 @@ _SHARED_WORDS = frozenset(
         "bermuda",
         "automobile",
         # Dutch or German words as well: "in de pantalon", "op het trottoir", "am Perron",
-        # "in der Galerie", "vor der Barriere", "Autobus", "Blouson", Dutch "tricot" and "pas"
-        # (only). The prepositions "dans" and "vers" stay French although Dutch has them too,
-        # as "dance" and "fresh".
+        # "in der Galerie", "vor der Barriere", "in der Allee", "in der Sonne", "het gazon",
+        # "Autobus", "Blouson", Dutch "barrière", "individu", "tricot" and "pas" (only), and
+        # German "Sa" (Saturday). Dutch "dans" and "vers" are in _NEEDS_FRENCH_DETERMINER.
+        "allee",
+        "allees",
         "autobus",
         "barriere",
+        "barrière",
         "blouson",
         "blousons",
         "galerie",
+        "gazon",
+        "individu",
+        "individus",
         "pantalon",
         "pantalons",
         "pas",
         "perron",
+        "sa",
+        "sonne",
         "tricot",
         "trottoir",
         "claire",
@@ -494,12 +502,39 @@ _COMMAND = re.compile(
 
 _COLOR_FORMS = [spelling for forms in _COLOR_GROUPS.values() for spelling in _spellings(forms)]
 _COLOR_WORDS = frozenset(_norm(form) for form in _COLOR_FORMS)
+# Prepositions Dutch also has ("dans", "vers"), that join numbers ("2 à 3") or that English
+# borrows ("sur ron", "entre nous"): French only before a French determiner or word, as in
+# "chien dans la cour", "livreur à la porte" or "homme sur le toit".
+_NEEDS_FRENCH_DETERMINER = frozenset({"dans", "vers", "à", "sur", "entre"})
+_FRENCH_DETERMINERS = frozenset(
+    "le la les l' un une du des au aux sa son ses leur leurs mon ma mes ce cet cette ces".split()
+)
+# English loanwords: French words English uses in names and set phrases ("pinot noir", "femme
+# fatale", "mont blanc", "sur ron"). They are French only when corroborated, see detect_visual.
+_LOANWORDS = (
+    _COLOR_WORDS
+    | frozenset(
+        _norm(spelling)
+        for spelling in _spellings(
+            "petit|petits|gros|femme|femmes|homme|hommes|enfant|enfants|garçon|garçons"
+            "|monsieur|messieurs|maison|sac|sacs|ou"
+        )
+    )
+) - _SHARED_WORDS
+# Words that only link French words, so they corroborate a loanword: "homme en noir".
+_FRENCH_LINKS = frozenset("en il elle ils elles y très".split())
+# Accents French uses and English, Dutch and German do not (Dutch and German diaereses excluded).
+_FRENCH_ACCENTS = frozenset("éèêàâîôûùçœ")
 _COLOR = _phrase_pattern(_COLOR_FORMS)
 _SHADE = _phrase_pattern(
     spelling for forms in _SHADE_GROUPS.values() for spelling in _spellings(forms)
 )
 _OBJECT_FORMS = [spelling for forms in _OBJECTS.values() for spelling in _spellings(forms)]
 _KNOWN_MAKES = VEHICLE_MAKES | VEHICLE_MAKE_ALIASES
+# Vehicle makes and protected-name placeholders read as French around a loanword:
+# "Tesla blanche", "<keep0> blanche".
+_MAKE = re.compile(_phrase_pattern(_KNOWN_MAKES), re.IGNORECASE)
+_KEPT = re.compile(r"<keep[0-9]+>")
 _NOUN = _phrase_pattern([*_OBJECT_FORMS, *_KNOWN_MAKES])
 # "camion rouge" -> "rouge camion", "voiture bleu foncé" -> "foncé bleu voiture",
 # "chat noir et blanc" -> "noir et blanc chat", "auto garée" -> "garée auto",
@@ -1475,9 +1510,59 @@ def detect_temporal(query: str) -> bool:
     return False
 
 
+def _strong(match: re.Match[str] | None) -> bool:
+    """A French word that is evidence on its own: not shared, borrowed or a bare function word."""
+    if match is None or _preserve_homograph(match):
+        return False
+    phrase = _phrase(match)
+    return phrase in _VISUAL and not (
+        phrase in _SHARED_WORDS
+        or phrase in _LOANWORDS
+        or phrase in _NEEDS_FRENCH_FOLLOWER
+        or phrase in _NEEDS_FRENCH_DETERMINER
+    )
+
+
+def _all_french(query: str) -> bool:
+    """Whether every word is French vocabulary, a French time, a number, a name or a link."""
+    normalized = " ".join(token.strip(',.!?;:()[]{}"«»').lower() for token in query.split())
+    covered = [
+        match.span()
+        for pattern in (_VISUAL_PATTERN, _HAIR_PHRASE, _MAKE, _KEPT)
+        for match in pattern.finditer(normalized)
+    ]
+    try:
+        covered += [match.span() for match, _ in _aliases(normalized)]
+    except ValueError:
+        pass
+    for token in re.finditer(r"\S+", normalized):
+        # select_language() replaces protected names and identifiers with "_". A French accent
+        # marks a word the vocabulary lacks as French: "homme âgé", "sac oublié".
+        if (
+            token[0] in _FRENCH_LINKS
+            or token[0] == "_"
+            or token[0].isdigit()
+            or not _FRENCH_ACCENTS.isdisjoint(token[0])
+        ):
+            continue
+        # A token may be covered by one match or by several: "l'allée" is "l'" and "allée".
+        inside = sum(
+            min(end, token.end()) - max(start, token.start())
+            for start, end in covered
+            if start < token.end() and token.start() < end
+        )
+        if inside < len(token[0]):
+            return False
+    return True
+
+
 def detect_visual(query: str, french_command: bool = False) -> bool:
+    # Three tiers: a strong French word is evidence; a shared word (_SHARED_WORDS) never is on
+    # its own; an English loanword (_LOANWORDS) is evidence only when the whole query reads as
+    # French ("homme en noir", "sac rouge"), not in "pinot noir bottle" or "femme fatale poster".
     if _COMMAND.match(query):
         return True
+    loanword = False
     for match in _VISUAL_PATTERN.finditer(query):
         if _preserve_homograph(match):
             continue
@@ -1485,13 +1570,27 @@ def detect_visual(query: str, french_command: bool = False) -> bool:
         if phrase not in _VISUAL:
             # A Unicode case fold of a known word ("ſac") is not a key.
             continue
+        following = len(query) - len(query[match.end() :].lstrip())
+        next_word = _VISUAL_PATTERN.match(query, following)
         if phrase in _NEEDS_FRENCH_FOLLOWER:
-            following = len(query) - len(query[match.end() :].lstrip())
-            if _VISUAL_PATTERN.match(query, following) is None:
+            if next_word is None:
                 continue
-            return True
+            if _phrase(next_word) not in _LOANWORDS:
+                return True
+            # "le petit" in "le petit prince poster" needs corroboration like "petit" itself.
+            loanword = True
+            continue
+        if phrase in _NEEDS_FRENCH_DETERMINER:
+            if next_word is not None and (
+                _phrase(next_word) in _FRENCH_DETERMINERS or _strong(next_word)
+            ):
+                return True
+            continue
+        if phrase in _LOANWORDS:
+            loanword = True
+            continue
         if phrase not in _SHARED_WORDS:
             return True
         if french_command and _VISUAL.get(phrase, phrase) != phrase:
             return True
-    return False
+    return loanword and _all_french(query)

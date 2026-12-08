@@ -528,6 +528,62 @@ UPSTREAM_AUTO = [
     ('du bist hier', None, None, 'du bist hier', None),
     ('Auto hier um 15h30', None, None, 'Auto hier um 15h30', None),
     ('kat hier 2/3/2026', 'nl', 'nl', 'cat hier', ('2026-03-02 00:00', '2026-03-03 00:00')),
+    # Dutch and German words French also has, and French names and set phrases in English.
+    ('Auto in der Allee', 'de', 'de', 'car in the Allee', None),
+    ('Auto in der Allee gestern', 'de', 'de', 'car in the Allee', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('man in de allee', None, None, 'man in de allee', None),
+    ('man maait het gazon', 'nl', 'nl', 'man maait the gazon', None),
+    ('meisjes dans in de tuin', 'nl', 'nl', 'meisjes dans in de garden', None),
+    ('vers brood op tafel', None, None, 'vers brood op tafel', None),
+    ('man met vers fruit gisteren', 'nl', None, 'man met vers fruit', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('auto vers gisteren', 'nl', None, 'auto vers', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('man dans yesterday', None, None, 'man dans', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('Sonne', None, None, 'Sonne', None),
+    ('Allee', None, None, 'Allee', None),
+    ('gazon', None, None, 'gazon', None),
+    ('dans', None, None, 'dans', None),
+    ('vers', None, None, 'vers', None),
+    ('2 à 3 personen gisteren', 'nl', 'nl', '2 à 3 people', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('bleu cheese on the table', None, None, 'bleu cheese on the table', None),
+    ('pinot noir bottle on the porch', None, None, 'pinot noir bottle on the porch', None),
+    ('femme fatale poster', None, None, 'femme fatale poster', None),
+    ('enfant terrible', None, None, 'enfant terrible', None),
+    ('a garcon at the door', None, None, 'a garcon at the door', None),
+    ('vert ramp skateboard', None, None, 'vert ramp skateboard', None),
+    ('kid on the sur ron', None, None, 'kid on the sur ron', None),
+    ('dog entre nous', None, None, 'dog entre nous', None),
+    ('person ou cat', None, None, 'person ou cat', None),
+    ('person with a petit dog yesterday', None, None, 'person with a petit dog', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('man with a sac yesterday', None, None, 'man with a sac', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('mont blanc pen', None, None, 'mont blanc pen', None),
+    ('sauvignon blanc', None, None, 'sauvignon blanc', None),
+    ('baton rouge shirt', None, None, 'baton rouge shirt', None),
+    ('moulin rouge poster', None, None, 'moulin rouge poster', None),
+    ('maison margiela bag', None, None, 'maison margiela bag', None),
+    ('croque monsieur', None, None, 'croque monsieur', None),
+    ('cordon bleu', None, None, 'cordon bleu', None),
+    ('petit four', None, None, 'petit four', None),
+    ('pour homme', None, None, 'pour homme', None),
+    ('maillot jaune', None, None, 'maillot jaune', None),
+    ('pinot gris', None, None, 'pinot gris', None),
+    ('gros michel', None, None, 'gros michel', None),
+    ('le petit prince poster', None, None, 'le petit prince poster', None),
+    ('rouge lipstick on the counter', None, None, 'rouge lipstick on the counter', None),
+    ('noir film poster', None, None, 'noir film poster', None),
+    ('blanc de blancs bottle', None, None, 'blanc de blancs bottle', None),
+    ('garcon apron', None, None, 'garcon apron', None),
+    ('jaune sneakers', None, None, 'jaune sneakers', None),
+    ('pinot noir', None, None, 'pinot noir', None),
+    ('kat op het dak gisteren', 'nl', 'nl', 'cat op the dak', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('hond in de allee bij de deur', 'nl', 'nl', 'dog in de allee near de door', None),
+    ('meisje dans op straat', 'nl', 'nl', 'meisje dans op street', None),
+    ('vrouw met vers brood', 'nl', 'nl', 'woman with vers brood', None),
+    ('Frau in der Sonne gestern', 'de', 'de', 'woman in the Sonne', ('2026-12-02 00:00', '2026-12-03 00:00')),
+    ('Kind auf dem Rasen in der Sonne', 'de', 'de', 'child on the Rasen in the Sonne', None),
+    ('Allee mit Bäumen', 'de', 'de', 'Allee with Bäumen', None),
+    ('Hund sa im Garten', 'de', 'de', 'dog sa in the garden', None),
+    ('individu met een tas', 'nl', 'nl', 'individu with a bag', None),
+    ('man bij de barrière', 'nl', 'nl', 'man near de barrière', None),
 ]
 
 
@@ -1587,3 +1643,80 @@ def test_review2_quantity_pairs_are_not_dates(query, window, visual):
     assert result["visualQuery"] == visual
     expected = (ms(window[0]), ms(window[1])) if window else (None, None)
     assert (result.get("startTime"), result.get("endTime")) == expected
+
+
+# Third pass on auto: Dutch and German homographs and English loanwords stay with their
+# language (UPSTREAM_AUTO), while French queries are still read as French.
+@pytest.mark.parametrize(
+    "query",
+    [
+        # Single words and colour + noun.
+        "voiture",
+        "chien",
+        "femme",
+        "camion",
+        "rouge",
+        "chien noir",
+        "camion rouge",
+        "voiture blanche",
+        "sac rouge",
+        "maison jaune",
+        "Tesla blanche",
+        "petit chien",
+        "deux femmes",
+        # Québec words.
+        "char rouge",
+        "tuque",
+        "souffleuse",
+        "pick-up dans l'entrée",
+        "mouffette",
+        # Sentences with prepositions.
+        "homme en noir",
+        "l'homme en noir",
+        "le tracteur dans la grange",
+        "chien dans la cour",
+        "personne vers la porte",
+        "livreur à la porte",
+        "chat sur le gazon",
+        "voiture dans l'allée",
+        "homme sur le toit",
+        "enfant sur un vélo",
+        "entre les voitures",
+        "garçon à vélo",
+        "homme avec un sac",
+        "femme aux cheveux blonds",
+        # A loanword with a French word the vocabulary lacks.
+        "sac oublié",
+        "homme âgé",
+        # French times.
+        "femme hier soir",
+        "femme en rouge hier",
+    ],
+)
+def test_review3_auto_keeps_french_queries(query):
+    assert select_language(query, "auto", "en", ()) is FRENCH
+
+
+@pytest.mark.parametrize(
+    ("query", "start", "end", "visual"),
+    [
+        ("red car hier soir", "2026-12-02 18:00", "2026-12-03 00:00", "red car"),
+        ("dog à 15 h 30", "2026-12-03 15:25", "2026-12-03 15:35", "dog"),
+        ("homme en noir hier soir", "2026-12-02 18:00", "2026-12-03 00:00", "man in black"),
+        # The time is French, the loanwords reach CLIP untouched.
+        ("femme fatale poster hier soir", "2026-12-02 18:00", "2026-12-03 00:00", "femme fatale poster"),
+        ("pinot noir bottle à 15 h 30", "2026-12-03 15:25", "2026-12-03 15:35", "pinot noir bottle"),
+    ],
+)
+async def test_review3_french_times_around_english_descriptions(
+    monkeypatch, query, start, end, visual
+):
+    monkeypatch.setattr("keystone.search.time.time", lambda: NOW / 1000)
+    config = Config()
+    config.search.language = "auto"
+    config.search.translation.enabled = True
+    svc, embed = service(config)
+
+    result = await svc._handle_nl_parse({"querySentence": query})
+    assert (result["startTime"], result["endTime"]) == (ms(start), ms(end))
+    embed.embed_text.assert_awaited_once_with(visual)
