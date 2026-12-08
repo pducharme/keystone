@@ -584,6 +584,15 @@ UPSTREAM_AUTO = [
     ('Hund sa im Garten', 'de', 'de', 'dog sa in the garden', None),
     ('individu met een tas', 'nl', 'nl', 'individu with a bag', None),
     ('man bij de barrière', 'nl', 'nl', 'man near de barrière', None),
+    (
+        'person with empty cartons yesterday',
+        None,
+        None,
+        'person with empty cartons',
+        ('2026-12-02 00:00', '2026-12-03 00:00'),
+    ),
+    ('man met een camion hier', 'nl', 'nl', 'man with a camion hier', None),
+    ('roter Camion hier', 'de', 'de', 'red Camion hier', None),
 ]
 
 
@@ -1720,3 +1729,64 @@ async def test_review3_french_times_around_english_descriptions(
     result = await svc._handle_nl_parse({"querySentence": query})
     assert (result["startTime"], result["endTime"]) == (ms(start), ms(end))
     embed.embed_text.assert_awaited_once_with(visual)
+
+
+@pytest.mark.parametrize(
+    ("query", "start", "end", "visual"),
+    [
+        # Quantity guard applies only to bare hyphenated pairs, not slash or prefixed dates.
+        ("03/12 chien", "2026-12-03 00:00", "2026-12-04 00:00", "chien"),
+        ("le 03-12 chien", "2026-12-03 00:00", "2026-12-04 00:00", "chien"),
+        ("avant le 03/12 chien", "1970-01-01 00:00+00:00", "2026-12-03 00:00", "chien"),
+        ("avant le 03-12 chien", "1970-01-01 00:00+00:00", "2026-12-03 00:00", "chien"),
+        # Qualified clocks take precedence over durations and resolve noon/night range bounds.
+        ("chien depuis 8 heures du soir", "2026-12-02 20:00", "2026-12-03 17:00", "chien"),
+        ("chien entre 11 h et midi de l'après-midi", "2026-12-03 11:00", "2026-12-03 12:00", "chien"),
+        ("chien entre 11 h et 6 h de la nuit", "2026-12-03 23:00", "2026-12-04 06:00", "chien"),
+        (
+            "chien cette nuit entre 11 h et 6 h de la nuit",
+            "2026-12-02 23:00",
+            "2026-12-03 06:00",
+            "chien",
+        ),
+        ("chien entre 14 h et 18 h de l'après-midi", "2026-12-03 14:00", "2026-12-03 18:00", "chien"),
+    ],
+)
+def test_review3_numeric_dates_and_clock_qualifiers(query, start, end, visual):
+    result = parse_time_window(query, NOW, TZ.key, language=FRENCH)
+    assert result["visualQuery"] == visual
+    assert (result["startTime"], result["endTime"]) == (ms(start), ms(end))
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "chien à 15 h du soir",
+        "chien à 20 h de l'après-midi",
+        "chien à 18 h de l'après-midi",
+    ],
+)
+def test_review3_rejects_contradictory_24h_qualifiers(query):
+    with pytest.raises(ValueError, match="daypart"):
+        parse_time_window(query, NOW, TZ.key, language=FRENCH)
+
+
+def test_review3_determiner_name_joiner_and_partitive_command():
+    assert select_language("chat sur ce parking", "auto", "en", ()) is FRENCH
+    assert select_language("sac rouge ?", "auto", "en", ()) is FRENCH
+    assert [match[0] for match in protected_spans("Jean Tremblay et Chien Noir", (), FRENCH)] == [
+        "Jean Tremblay"
+    ]
+    assert (
+        translate_dictionary("Jean Tremblay et Chien Noir", FRENCH, ())
+        == "Jean Tremblay and black dog"
+    )
+    assert parse_time_window("affiche de la voiture", NOW, TZ.key, language=FRENCH) == {
+        "visualQuery": "voiture"
+    }
+    assert parse_time_window("affiche de la neige", NOW, TZ.key, language=FRENCH) == {
+        "visualQuery": "neige"
+    }
+    assert parse_time_window("affiche de l'eau", NOW, TZ.key, language=FRENCH) == {
+        "visualQuery": "eau"
+    }

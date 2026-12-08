@@ -14,7 +14,7 @@ from ..taxonomy import OBJECT_FILTER_WORDS, VEHICLE_MAKE_ALIASES, VEHICLE_MAKES
 NAME = "French"
 # Lowercase words, or elisions ending in an apostrophe, inside a name: "Place des Arts",
 # "Rue de la Montagne", "Place d'Youville".
-NAME_JOINERS = ("de", "du", "des", "la", "le", "les", "et", "d'", "l'")
+NAME_JOINERS = ("de", "du", "des", "la", "le", "les", "d'", "l'")
 
 
 def _unaccented(text: str) -> str:
@@ -428,6 +428,7 @@ _SHARED_WORDS = frozenset(
         "bonnet",
         "bonnets",
         "carton",
+        "cartons",
         "char",
         "chars",
         "chat",
@@ -494,7 +495,7 @@ _COMMAND = re.compile(
     r"^(?!(?:affiche|montre)\s+(?:de\s+(?!(?-i:la\s|l['’]))|d['’]))"
     r"(?:montre(?:-moi| moi)?|montrer|affiche(?:-moi| moi)?|afficher|trouve(?:-moi| moi)?|trouver"
     r"|cherche|chercher|recherche|rechercher|je cherche)"
-    r"(?:\s+(?:tous les|toutes les|les|des|un|une|le|la)(?=\s)|\s+l['’](?=\w))?"
+    r"(?:\s+(?:tous les|toutes les|de la|les|des|du|un|une|le|la)(?=\s)|\s+(?:de\s+)?l['’](?=\w))?"
     r"(?:\s+(?:[ée]v[ée]nements|images|vid[ée]os|clips)\s+(?:de|avec|du|des|d['’](?=\w)))?"
     r"(?:\s+|$|(?<=['’]))",
     re.IGNORECASE,
@@ -516,8 +517,8 @@ _LOANWORDS = (
     | frozenset(
         _norm(spelling)
         for spelling in _spellings(
-            "petit|petits|gros|femme|femmes|homme|hommes|enfant|enfants|garçon|garçons"
-            "|monsieur|messieurs|maison|sac|sacs|ou"
+            "camion|camions|petit|petits|gros|femme|femmes|homme|hommes|enfant|enfants"
+            "|garçon|garçons|monsieur|messieurs|maison|sac|sacs|ou"
         )
     )
 ) - _SHARED_WORDS
@@ -876,7 +877,7 @@ _DURATION = (
     rf"il y a (?P<ago>{_QTY}) ?(?P<ago_unit>{_AGO_UNIT})"
     rf"|(?:(?:dans|pendant|durant|sur|depuis|au cours) )?(?:(?:les|des|ces) (?P<rolling>{_QTY})"
     rf"|(?:de )?(?:la|le)) {_LAST} (?P<rolling_unit>{_UNIT})"
-    rf"|depuis (?P<since>{_QTY}) (?P<since_unit>{_UNIT})(?! [0-9])"
+    rf"|depuis (?P<since>{_QTY}) (?P<since_unit>{_UNIT})(?!(?: [0-9]| {_MERIDIEM_WORDS}))"
 )
 # Day-first numeric dates without a French word ("2-3-2026", "12/3") are no evidence of French.
 _BARE_DMY = re.compile(r"[0-9]{1,2}([-/])[0-9]{1,2}(?:\1[0-9]{2,4})?")
@@ -923,10 +924,11 @@ _SHARED_MONTH_DAY = re.compile(r"[0-9]{1,2} (?:sept|oct|nov|dec|mai)(?: [0-9]{4}
 _DMY = (
     rf"(?:(?P<dmy_bound>{_DATE_CUTOFF}) |le )?"
     r"(?P<day>[0-9]{1,2})(?P<sep>[-/])(?P<month>[0-9]{1,2})"
-    # Without a year, a count before a unit or an object is a quantity: "il y a 2-3 jours",
-    # "2-3 personnes".
-    rf"(?:(?P=sep)(?P<year>[0-9]{{4}}|[0-9]{{2}})|(?! (?:{_AGO_UNIT}|{_NOUN})(?!\S)))"
+    r"(?:(?P=sep)(?P<year>[0-9]{4}|[0-9]{2}))?"
 )
+# Without a year, article or cutoff, a hyphenated pair before a unit or noun is a count:
+# "il y a 2-3 jours", "2-3 personnes".
+_QUANTITY_FOLLOWER = re.compile(rf" (?:{_AGO_UNIT}|{_NOUN})(?!\S)")
 _MONTH_SPAN = (
     rf"(?P<prep>(?:en|durant|pendant|au mois de) |au mois d['’])(?P<span_month>{_MONTH})"
     rf"(?P<span_year> [0-9]{{4}})?"
@@ -1006,26 +1008,33 @@ def _resolve(
 ) -> tuple[int, int]:
     """Read a clock in the half of the day its qualifier or the query's part of the day names."""
     hour, minute, fixed = _hour_minute(value)
+    closing = range_end and minute == 0
     if meridiem:
         qualifier = _qualifier(meridiem)
         if daypart is not None and daypart not in _QUALIFIER_PARTS[qualifier]:
             raise ValueError("The search contains conflicting daypart qualifiers")
         # "8 h du soir" is 20:00 and "11 h de la nuit" 23:00. "8 h du matin", "3 h de la nuit",
         # "12 h du soir" and "0 h du soir" stay as written.
-        later = qualifier in {"soir", "apres-midi"} or (qualifier == "nuit" and hour >= 6)
+        later = qualifier in {"soir", "apres-midi"} or (
+            qualifier == "nuit" and hour >= 6 and not (closing and hour == 6)
+        )
         if later and 1 <= hour < 12:
             if fixed:
                 # A leading zero is a 24-hour clock: "07:00 du soir" contradicts itself.
                 raise ValueError("Explicit clock time conflicts with its daypart qualifier")
             hour += 12
-        if (qualifier == "matin" and hour > 12) or (
-            qualifier == "nuit" and hour not in _DAYPART_HOURS["night"]
+        night_hours = (*_DAYPART_HOURS["night"], 6) if closing else _DAYPART_HOURS["night"]
+        if (
+            (qualifier == "matin" and hour > 12)
+            or (qualifier == "apres-midi" and (hour > 18 or (hour == 18 and not closing)))
+            or (qualifier == "soir" and 13 <= hour < 18)
+            or (qualifier == "nuit" and hour not in night_hours)
         ):
             raise ValueError("Explicit clock time conflicts with its daypart qualifier")
     if daypart is not None:
         hours = _DAYPART_HOURS[daypart]
         # A range may end on the hour that closes the part: "ce matin entre 10 h et midi".
-        allowed = (*hours, (hours[-1] + 1) % 24) if range_end and minute == 0 else hours
+        allowed = (*hours, (hours[-1] + 1) % 24) if closing else hours
         if not (meridiem or fixed):
             # "hier soir à 8 h" is 20:00; "hier soir à 08 h" and "à 20 h" are explicit.
             hour = next((h for h in allowed if h % 12 == hour % 12), hour)
@@ -1083,12 +1092,13 @@ def _clock_range(fields: dict[str, str | None], daypart: str | None) -> str:
     end_hour, end_minute = _resolve(fields["end"], end_meridiem, daypart, range_end=True)
     start_hour, _, start_fixed = _hour_minute(fields["start"])
     if end_meridiem and not start_meridiem and not start_fixed:
-        if start_hour <= _hour_minute(fields["end"])[0]:
+        end_raw = _hour_minute(fields["end"])[0]
+        if start_hour <= end_raw < 12:
             # One qualifier at the end covers both bounds in the same half of the day:
             # "entre 7 h et 9 h du soir" is 19:00-21:00, "entre 1 h et 3 h de la nuit" is
-            # 01:00-03:00. A fixed start ("07:00", "23 h") is read as written.
+            # 01:00-03:00. A fixed start ("07:00", "23 h") or noon end ("midi") is read as written.
             start_meridiem = end_meridiem
-        elif _qualifier(end_meridiem) in {"matin", "nuit"} and start_hour < 12:
+        elif start_hour > end_raw and _qualifier(end_meridiem) in {"matin", "nuit"} and start_hour < 12:
             # A range that ends early in the morning starts the evening before: "entre 11 h et
             # 2 h de la nuit" is 23:00-02:00. "entre 11 h et 2 h de l'après-midi" is
             # 11:00-14:00.
@@ -1217,6 +1227,12 @@ def _skipped(query: str, match: re.Match[str], fields: dict[str, str | None]) ->
         return not _is_clock(query, match, fields)
     if fields["ago_unit"] and _key(fields["ago_unit"]) == "demi-heure":
         return _key(fields["ago"]) not in {"un", "une", "1"}
+    if (
+        fields["sep"] == "-"
+        and not (fields["year"] or fields["dmy_bound"] or match[0].startswith("le "))
+        and _QUANTITY_FOLLOWER.match(query, match.end())
+    ):
+        return True
     # An English "on" marks a slash date for the native parser, even with French visual terms.
     before = query[max(0, match.start() - 4) : match.start()]
     return fields["sep"] == "/" and before in {"on ", " on "}
@@ -1269,6 +1285,7 @@ _ENGLISH_HOMOGRAPHS = frozenset(
         "bonnet",
         "bonnets",
         "carton",
+        "cartons",
         "char",
         "chars",
         "chat",
@@ -1523,9 +1540,14 @@ def _strong(match: re.Match[str] | None) -> bool:
     )
 
 
+_NEXT_TOKEN = re.compile(r"[^\W\d_]+['’]?")
+
+
 def _all_french(query: str) -> bool:
     """Whether every word is French vocabulary, a French time, a number, a name or a link."""
-    normalized = " ".join(token.strip(',.!?;:()[]{}"«»').lower() for token in query.split())
+    raw_tokens = [cleaned for token in query.split() if (cleaned := token.strip(',.!?;:()[]{}"«»'))]
+    normalized = " ".join(token.lower() for token in raw_tokens)
+    all_upper = query.isupper()
     covered = [
         match.span()
         for pattern in (_VISUAL_PATTERN, _HAIR_PHRASE, _MAKE, _KEPT)
@@ -1535,14 +1557,16 @@ def _all_french(query: str) -> bool:
         covered += [match.span() for match, _ in _aliases(normalized)]
     except ValueError:
         pass
-    for token in re.finditer(r"\S+", normalized):
+    for raw, token in zip(raw_tokens, re.finditer(r"\S+", normalized), strict=True):
         # select_language() replaces protected names and identifiers with "_". A French accent
-        # marks a word the vocabulary lacks as French: "homme âgé", "sac oublié".
+        # marks a word the vocabulary lacks as French: "homme âgé", "sac oublié". Single-word
+        # brands/acronyms ("FedEx", "UPS") are also kept as names when the query is not all-caps.
         if (
             token[0] in _FRENCH_LINKS
             or token[0] == "_"
             or token[0].isdigit()
             or not _FRENCH_ACCENTS.isdisjoint(token[0])
+            or (not all_upper and raw.isalpha() and any(char.isupper() for char in raw[1:]))
         ):
             continue
         # A token may be covered by one match or by several: "l'allée" is "l'" and "allée".
@@ -1581,8 +1605,9 @@ def detect_visual(query: str, french_command: bool = False) -> bool:
             loanword = True
             continue
         if phrase in _NEEDS_FRENCH_DETERMINER:
-            if next_word is not None and (
-                _phrase(next_word) in _FRENCH_DETERMINERS or _strong(next_word)
+            next_token = _NEXT_TOKEN.match(query, following)
+            if (next_token is not None and _norm(next_token[0]) in _FRENCH_DETERMINERS) or _strong(
+                next_word
             ):
                 return True
             continue
